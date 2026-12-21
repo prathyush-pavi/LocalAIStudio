@@ -1,0 +1,54 @@
+node_modules/
+frontend/dist/
+frontend/src-tauri/target/
+backend/.venv/
+backend/.env
+__pycache__/
+*.pyc
+outputs/
+models/
+
+# AI model weights
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.gguf
+*.onnx
+
+# Private environment files
+.env.*
+!.env.example
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Local AI training data and uploads
+backend/datasets/
+backend/training_data/
+backend/uploads/
+backend/generated/
+
+# Local databases and caches
+*.sqlite
+*.sqlite3
+*.db
+.cache/
+
+# Windows files
+Thumbs.db
+Desktop.ini
+
+# IDE and editor files
+.vscode/
+.idea/
+*.code-workspace
+
+# Python environments
+venv/
+.venv/
+
+# Generated test image
+backend/generated-test.png

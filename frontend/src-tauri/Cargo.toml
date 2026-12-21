@@ -1,0 +1,15 @@
+[package]
+name = "local-ai-studio"
+version = "0.1.0"
+description = "Local AI image generation and editing studio"
+authors = ["LocalAI Studio"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

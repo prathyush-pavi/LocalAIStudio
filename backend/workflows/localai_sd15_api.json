@@ -1,0 +1,107 @@
+{
+  "72": {
+    "inputs": {
+      "ckpt_name": "v1-5-pruned-emaonly.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Checkpoint"
+    }
+  },
+  "73": {
+    "inputs": {
+      "text": "Create an incredibly detailed, breathtaking cinematic anime scene featuring SAITAMA from ONE PUNCH MAN.\n\nCHARACTER ACCURACY IS THE HIGHEST PRIORITY:\n\nSaitama must look exactly like his recognizable anime character design. He is completely bald, with a smooth, perfectly hairless head, simple facial features, small eyes and a distinctive minimalist face.\n\nHe wears his iconic bright yellow superhero jumpsuit, vibrant red gloves, matching red boots and a long flowing white cape attached to his shoulders using two circular clasps.\n\nHis physique is athletic and muscular but maintains his characteristic simple body proportions. Do not redesign his costume or give him hair.\n\nSCENE:\n\nSaitama stands in the middle of an enormous devastated battlefield after an overwhelmingly powerful battle.\n\nHe is captured at the exact moment he prepares to unleash his legendary Serious Punch.\n\nHis right fist is tightly clenched and pulled back, his body slightly rotated, with subtle tension visible in his arm and shoulder. His white cape flows violently behind him as powerful winds sweep across the battlefield.\n\nHis facial expression is unusually serious and focused. His eyes are narrowed, his gaze fixed directly upon an enormous enemy outside the frame.\n\nENVIRONMENT:\n\nThe battlefield features enormous shattered mountains, floating rocks, deep craters, fractured ground and enormous clouds of dust. The atmosphere is filled with dramatic storm clouds and distant lightning.\n\nPowerful shockwaves begin forming around his clenched fist. The surrounding environment bends under the pressure of his overwhelming strength.\n\nCAMERA AND COMPOSITION:\n\nA dramatic low-angle three-quarter perspective, capturing Saitama from slightly below and to the side. His clenched fist occupies part of the foreground, creating powerful perspective and depth.\n\nHis entire recognizable character design remains visible, particularly his bald head, yellow suit, red gloves and flowing white cape.\n\nANIME ART DIRECTION:\n\nPremium Japanese anime theatrical movie quality, faithfully inspired by the One Punch Man anime aesthetic, exceptionally detailed hand-drawn anime artwork, dynamic action composition, expressive character animation, dramatic speed lines, sophisticated cel shading, detailed environmental painting and cinematic lighting.\n\nUse strong contrast between the bright yellow suit, red gloves, white cape and dark stormy environment.\n\nA spectacular anime action sequence that feels like a frame from a high-budget theatrical anime film.\n\nVertical 9:16 composition, extremely high detail, no text, no subtitles, no watermark.",
+      "clip": [
+        "72",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "74": {
+    "inputs": {
+      "text": "hair, hairstyle, spiky hair, long hair, short hair, beard, moustache, helmet, mask, different superhero costume, black suit, blue suit, armour, mechanical suit, hood, different cape colour, red cape, yellow cape, missing cape, missing gloves, missing boots, incorrect costume, extra accessories, generic anime protagonist, exaggerated facial features, complicated face design, overly detailed face, incorrect body proportions, chibi, childish cartoon, 3D CGI, photorealistic human, poorly drawn hands, extra fingers, missing fingers, deformed anatomy, duplicate limbs, blurry, low resolution, flat lighting, washed-out colours, text, subtitles, speech bubbles, watermark, signature, logo.",
+      "clip": [
+        "72",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "75": {
+    "inputs": {
+      "width": 1032,
+      "height": 512,
+      "batch_size": 1
+    },
+    "class_type": "EmptyLatentImage",
+    "_meta": {
+      "title": "Empty Latent Image"
+    }
+  },
+  "76": {
+    "inputs": {
+      "seed": 42,
+      "steps": 20,
+      "cfg": 7,
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "denoise": 1,
+      "model": [
+        "72",
+        0
+      ],
+      "positive": [
+        "73",
+        0
+      ],
+      "negative": [
+        "74",
+        0
+      ],
+      "latent_image": [
+        "75",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "77": {
+    "inputs": {
+      "samples": [
+        "76",
+        0
+      ],
+      "vae": [
+        "72",
+        2
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "78": {
+    "inputs": {
+      "filename_prefix": "ComfyUI",
+      "images": [
+        "77",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  }
+}
