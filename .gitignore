@@ -52,3 +52,6 @@ venv/
 
 # Generated test image
 backend/generated-test.png
+
+# External LoRA training engine
+backend/training_engine/sd-scripts/
