@@ -15,26 +15,36 @@ models/
 *.pth
 *.gguf
 *.onnx
+*.part
 
-# Private environment files
+# Private environment & secret files
 .env.*
 !.env.example
+backend/secrets.json
+secrets.json
 
 # Logs and temporary files
 *.log
 *.tmp
 *.bak
+*.before-*
+backend/logs/
 
-# Local AI training data and uploads
+# Local AI training data, outputs, gallery, and uploads
 backend/datasets/
 backend/training_data/
+backend/training_outputs/
+backend/gallery_images/
 backend/uploads/
 backend/generated/
+backend/app_config.json
 
 # Local databases and caches
 *.sqlite
 *.sqlite3
 *.db
+*.db-wal
+*.db-shm
 .cache/
 
 # Windows files
@@ -55,3 +65,4 @@ backend/generated-test.png
 
 # External LoRA training engine
 backend/training_engine/sd-scripts/
+backend/training_engine/venv/

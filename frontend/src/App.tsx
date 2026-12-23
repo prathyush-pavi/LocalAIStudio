@@ -1,353 +1,481 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertCircle, CheckCircle2, Cpu, Info } from "lucide-react";
+import { api, buildLoraOptions } from "./api";
+import { ConfirmModal } from "./components/ConfirmModal";
+import { ImageLightbox } from "./components/ImageLightbox";
+import { SetupWizard } from "./components/SetupWizard";
+import { Sidebar } from "./components/Sidebar";
+import { CharactersPage } from "./pages/CharactersPage";
+import { CivitaiImportPage } from "./pages/CivitaiImportPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { EditPage } from "./pages/EditPage";
+import { GalleryPage } from "./pages/GalleryPage";
+import { GeneratePage } from "./pages/GeneratePage";
+import { ModelsPage } from "./pages/ModelsPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { TrainCharacterPage } from "./pages/TrainCharacterPage";
+import type {
+  Character,
+  ComfyStatus,
+  EditPrefill,
+  GalleryItem,
+  GenerationPrefill,
+  GenerationPreset,
+  LoraPreset,
+  ModelDetail,
+  ModelsInfo,
+  PageId,
+  SettingsResponse,
+  StudioSettings,
+  TrainingJob,
+} from "./types";
 
-import { useEffect, useState } from "react";
-import {
-  Aperture, ImagePlus, Layers3, Settings2, Images, Sparkles,
-  Cpu, CheckCircle2, AlertCircle, FolderOpen, Download,
-  ExternalLink, RefreshCw
-} from "lucide-react";
-
-const API = "http://127.0.0.1:8000";
-
-type Status = {
-  connected: boolean;
-  url?: string;
-  error?: string;
+const PAGE_TITLES: Record<PageId, { eyebrow: string; title: string }> = {
+  dashboard: { eyebrow: "Studio Overview", title: "Dashboard" },
+  generate: { eyebrow: "Creative Workspace", title: "Generate" },
+  edit: { eyebrow: "Local Image-to-Image", title: "Edit" },
+  train: { eyebrow: "Custom LoRA Trainer", title: "Train Character" },
+  characters: { eyebrow: "Saved Models", title: "Characters" },
+  models: { eyebrow: "Multi-Checkpoint Engine", title: "Model Manager" },
+  civitai: { eyebrow: "Model Discovery & Install", title: "Civitai Import" },
+  gallery: { eyebrow: "Output Archive", title: "Gallery" },
+  settings: { eyebrow: "Configuration & Diagnostics", title: "Settings" },
 };
 
-type GeneratedImage = {
-  filename: string;
-  image_url: string;
+const FALLBACK_SETTINGS: StudioSettings = {
+  default_workflow: "localai_sd15_api",
+  default_negative_prompt: "blurry, low quality, distorted, watermark, text, artifacts",
+  default_width: 512,
+  default_height: 512,
+  default_steps: 24,
+  default_cfg: 7.0,
+  default_lora_strength: 0.75,
+  default_denoise: 0.65,
 };
 
 export default function App() {
-  const [prompt, setPrompt] = useState("");
-  const [negativePrompt, setNegativePrompt] = useState(
-    "blurry, low quality, distorted, watermark, text, artifacts"
-  );
-  const [workflow, setWorkflow] = useState("");
-  const [workflows, setWorkflows] = useState<string[]>([]);
+  const [page, setPage] = useState<PageId>("dashboard");
   const [backendOk, setBackendOk] = useState(false);
-  const [comfy, setComfy] = useState<Status>({ connected: false });
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("Connect ComfyUI to begin generating.");
-  const [history, setHistory] = useState<string[]>([]);
-  const [imageUrl, setImageUrl] = useState("");
-  const [imageName, setImageName] = useState("");
+  const [comfy, setComfy] = useState<ComfyStatus>({ connected: false });
+  const [workflows, setWorkflows] = useState<string[]>([]);
+  const [loras, setLoras] = useState<string[]>([]);
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  const [trainingJobs, setTrainingJobs] = useState<TrainingJob[]>([]);
+  const [trainingEnv, setTrainingEnv] = useState({
+    available: false,
+    message: "Checking training environment...",
+  });
+  const [modelsInfo, setModelsInfo] = useState<ModelsInfo | null>(null);
+  const [loraPresets, setLoraPresets] = useState<LoraPreset[]>([]);
+  const [generationPresets, setGenerationPresets] = useState<GenerationPreset[]>([]);
+  const [activeDownloads, setActiveDownloads] = useState(0);
+  const [settingsInfo, setSettingsInfo] = useState<SettingsResponse | null>(null);
+  const [loadingData, setLoadingData] = useState(true);
+  const [showSetupWizard, setShowSetupWizard] = useState(false);
 
-  async function refresh() {
+  const [genPrefill, setGenPrefill] = useState<GenerationPrefill | null>(null);
+  const [editPrefill, setEditPrefill] = useState<EditPrefill | null>(null);
+  const [viewerItem, setViewerItem] = useState<GalleryItem | null>(null);
+  const [lightboxDeleteItem, setLightboxDeleteItem] = useState<GalleryItem | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    type: "success" | "error" | "info";
+  } | null>(null);
+
+  const showToast = useCallback(
+    (message: string, type: "success" | "error" | "info" = "info") => {
+      setToast({ message, type });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  const refreshModels = useCallback(async () => {
     try {
-      const health = await fetch(`${API}/api/health`);
-      if (!health.ok) throw new Error("Backend unavailable");
+      const info = await api.modelsInfo();
+      setModelsInfo(info);
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  const refreshLoraPresets = useCallback(async () => {
+    try {
+      const res = await api.loraPresets();
+      setLoraPresets(res.presets ?? []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    try {
+      await api.health();
       setBackendOk(true);
 
-      const status = await fetch(`${API}/api/comfy/status`).then(r => r.json());
-      setComfy(status);
+      const [
+        comfyRes,
+        workflowsRes,
+        lorasRes,
+        charsRes,
+        galleryRes,
+        jobsRes,
+        trainEnvRes,
+        settingsRes,
+        modelsRes,
+        genPresetsRes,
+        loraPresetsRes,
+        dlRes,
+      ] = await Promise.all([
+        api.comfyStatus(),
+        api.workflows(),
+        api.loras(),
+        api.characters(),
+        api.gallery(),
+        api.trainingJobs(),
+        api.trainingStatus(),
+        api.settings(),
+        api.modelsInfo(),
+        api.generationPresets(),
+        api.loraPresets(),
+        api.civitaiDownloads(),
+      ]);
 
-      const data = await fetch(`${API}/api/workflows`).then(r => r.json());
-      setWorkflows(data.workflows ?? []);
-
-      if (!workflow && data.workflows?.length) {
-        setWorkflow(data.workflows[0]);
-      }
+      setComfy(comfyRes);
+      setWorkflows(workflowsRes.workflows ?? []);
+      setLoras(lorasRes.loras ?? []);
+      setCharacters(charsRes.characters ?? []);
+      setGallery(galleryRes.images ?? []);
+      setTrainingJobs(jobsRes.jobs ?? []);
+      setTrainingEnv(trainEnvRes);
+      setSettingsInfo(settingsRes);
+      setModelsInfo(modelsRes);
+      setGenerationPresets(genPresetsRes.presets ?? []);
+      setLoraPresets(loraPresetsRes.presets ?? []);
+      setActiveDownloads(
+        (dlRes.downloads ?? []).filter(
+          (d) => d.status === "queued" || d.status === "downloading" || d.status === "verifying"
+        ).length
+      );
     } catch {
       setBackendOk(false);
       setComfy({ connected: false, error: "Local backend is not running." });
+    } finally {
+      setLoadingData(false);
     }
-  }
-
-  useEffect(() => {
-    refresh();
-    const id = window.setInterval(refresh, 8000);
-    return () => window.clearInterval(id);
   }, []);
 
-  async function generate() {
-    if (!prompt.trim() || !workflow || busy) return;
+  useEffect(() => {
+    refreshAll();
+    const id = window.setInterval(refreshAll, 12000);
+    return () => window.clearInterval(id);
+  }, [refreshAll]);
 
-    setBusy(true);
-    setImageUrl("");
-    setImageName("");
-    setMessage("Submitting your image to ComfyUI...");
+  const loraOptions = useMemo(
+    () => buildLoraOptions(loras, characters, modelsInfo?.loras ?? []),
+    [loras, characters, modelsInfo?.loras]
+  );
 
+  const activeSettings = settingsInfo?.settings ?? FALLBACK_SETTINGS;
+  const isTrainingActive = trainingJobs.some((j) => j.status === "running");
+
+  async function handleSelectActiveCheckpoint(filename: string) {
     try {
-      const response = await fetch(`${API}/api/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workflow_name: workflow,
-          prompt: prompt.trim(),
-          negative_prompt: negativePrompt.trim()
-        })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.detail ?? "Generation request failed.");
-      }
-
-      const promptId = data.prompt_id;
-
-      if (!promptId) {
-        throw new Error("The backend did not return a generation ID.");
-      }
-
-      setMessage("Image submitted. Waiting for generation...");
-
-      for (let attempt = 0; attempt < 180; attempt++) {
-        await new Promise(resolve => window.setTimeout(resolve, 2000));
-
-        const statusResponse = await fetch(
-          `${API}/api/generate/${promptId}`
-        );
-
-        if (!statusResponse.ok) {
-          throw new Error("Could not retrieve generation status.");
-        }
-
-        const result = await statusResponse.json();
-
-        if (result.status === "completed") {
-          const firstImage: GeneratedImage | undefined = result.images?.[0];
-
-          if (!firstImage?.image_url) {
-            throw new Error("Generation completed, but no image was returned.");
-          }
-
-          setImageUrl(`${API}${firstImage.image_url}`);
-          setImageName(firstImage.filename ?? "generated-image.png");
-          setHistory(items => [prompt.trim(), ...items].slice(0, 8));
-          setMessage("Your image has been generated successfully!");
-          return;
-        }
-
-        if (result.status === "failed") {
-          throw new Error(result.error ?? "Image generation failed.");
-        }
-
-        setMessage(`Generating your image... (${attempt + 1}/180)`);
-      }
-
-      throw new Error("Generation is taking too long. Check the ComfyUI terminal.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Unknown error.");
-    } finally {
-      setBusy(false);
+      await api.setActiveCheckpoint(filename);
+      await refreshModels();
+      showToast(`Active checkpoint switched to ${filename}.`, "success");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not switch checkpoint.", "error");
     }
   }
 
-  function downloadImage() {
-    if (!imageUrl) return;
-
-    const link = document.createElement("a");
-    link.href = imageUrl;
-    link.download = imageName || "localai-image.png";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+  function handleGenerateWithCharacter(char: Character) {
+    setGenPrefill({
+      lora_name: char.lora_name,
+      lora_strength: activeSettings.default_lora_strength,
+      prompt: char.trigger_word ? `${char.trigger_word}, ` : "",
+      variationSource: null,
+    });
+    setPage("generate");
   }
 
-  function openImage() {
-    if (imageUrl) window.open(imageUrl, "_blank", "noopener,noreferrer");
+  function handleEditWithCharacter(char: Character) {
+    setEditPrefill({
+      lora_name: char.lora_name,
+      lora_strength: activeSettings.default_lora_strength,
+      prompt: char.trigger_word ? `${char.trigger_word}, ` : "",
+    });
+    setPage("edit");
   }
+
+  function handleUseLoraFromModels(lora: ModelDetail) {
+    setGenPrefill({
+      lora_name: lora.filename,
+      lora_strength: activeSettings.default_lora_strength,
+      prompt: lora.trigger_word ? `${lora.trigger_word}, ` : "",
+      variationSource: null,
+    });
+    setPage("generate");
+  }
+
+  function handleReusePrompt(item: GalleryItem) {
+    setGenPrefill({
+      prompt: item.prompt,
+      negative_prompt: item.negative_prompt,
+      checkpoint_name: item.checkpoint_name,
+      lora_name: item.lora_name,
+      lora_strength: item.lora_strength ?? activeSettings.default_lora_strength,
+      loras: item.loras,
+      width: item.width ?? activeSettings.default_width,
+      height: item.height ?? activeSettings.default_height,
+      steps: item.steps ?? activeSettings.default_steps,
+      cfg: item.cfg ?? activeSettings.default_cfg,
+      sampler_name: item.sampler_name,
+      scheduler: item.scheduler,
+      seed: item.seed,
+      variationSource: null,
+    });
+    setPage("generate");
+  }
+
+  function handleVariation(item: GalleryItem) {
+    setGenPrefill({
+      prompt: item.prompt,
+      negative_prompt: item.negative_prompt,
+      checkpoint_name: item.checkpoint_name,
+      lora_name: item.lora_name,
+      lora_strength: item.lora_strength ?? activeSettings.default_lora_strength,
+      loras: item.loras,
+      steps: item.steps ?? activeSettings.default_steps,
+      cfg: item.cfg ?? activeSettings.default_cfg,
+      variationSource: item,
+    });
+    setPage("generate");
+  }
+
+  function handleEditGalleryItem(item: GalleryItem) {
+    setEditPrefill({
+      sourceImage: item,
+      checkpoint_name: item.checkpoint_name,
+      lora_name: item.lora_name,
+      lora_strength: item.lora_strength ?? activeSettings.default_lora_strength,
+      loras: item.loras,
+      prompt: item.prompt,
+    });
+    setPage("edit");
+  }
+
+  async function confirmLightboxDelete() {
+    if (!lightboxDeleteItem) return;
+    try {
+      await api.deleteGalleryImage(lightboxDeleteItem.id);
+      if (viewerItem?.id === lightboxDeleteItem.id) setViewerItem(null);
+      setLightboxDeleteItem(null);
+      showToast("Image deleted from Gallery.", "success");
+      await refreshAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Delete failed.", "error");
+    }
+  }
+
+  const header = PAGE_TITLES[page];
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-icon"><Aperture size={21} /></div>
-          <div><b>LOCALAI</b><span>STUDIO</span></div>
-        </div>
-
-        <div className="nav-label">WORKSPACE</div>
-        <button className="nav active"><Sparkles size={17} /> Generate</button>
-        <button className="nav" onClick={() => setMessage("Image editing is coming in a future update.")}>
-          <ImagePlus size={17} /> Image Editor
-        </button>
-        <button className="nav" onClick={() => setMessage("Gallery is coming in a future update.")}>
-          <Images size={17} /> Gallery
-        </button>
-        <button className="nav" onClick={() => setMessage("Model manager is coming in a future update.")}>
-          <Layers3 size={17} /> Models & LoRAs
-        </button>
-
-        <div className="sidebar-bottom">
-          <div className="nav-label">LOCAL ENGINE</div>
-          <div className="engine-card">
-            <div className="engine-line">
-              <span className={`dot ${backendOk ? "good" : "bad"}`} />
-              <span>Backend</span>
-              <b>{backendOk ? "Online" : "Offline"}</b>
-            </div>
-            <div className="engine-line">
-              <span className={`dot ${comfy.connected ? "good" : "bad"}`} />
-              <span>ComfyUI</span>
-              <b>{comfy.connected ? "Connected" : "Disconnected"}</b>
-            </div>
-          </div>
-          <button className="nav" onClick={refresh}>
-            <Settings2 size={17} /> Refresh status
-          </button>
-        </div>
-      </aside>
+      <Sidebar
+        page={page}
+        onNavigate={setPage}
+        backendOk={backendOk}
+        comfy={comfy}
+        characterCount={characters.length}
+        galleryCount={gallery.length}
+        activeDownloads={activeDownloads}
+        isTrainingActive={isTrainingActive}
+        onRefresh={refreshAll}
+      />
 
       <main className="main">
         <header className="topbar">
           <div>
-            <span className="eyebrow">CREATIVE WORKSPACE</span>
-            <h1>Image generation</h1>
+            <span className="eyebrow">{header.eyebrow}</span>
+            <h1>{header.title}</h1>
           </div>
           <div className="top-status">
-            <Cpu size={16} />
-            <span>LOCAL INFERENCE</span>
-            <span className="secure-dot" />
+            <Cpu size={15} />
+            <span>
+              {modelsInfo?.active_checkpoint
+                ? modelsInfo.active_checkpoint.replace(/\.safetensors$/i, "")
+                : comfy.connected
+                ? "LOCAL ENGINE READY"
+                : "ENGINE OFFLINE"}
+            </span>
+            <span className={`dot ${comfy.connected ? "good" : "bad"}`} />
           </div>
         </header>
 
         <div className="content">
-          <section className="intro">
-            <div>
-              <div className="eyebrow">CREATE SOMETHING EXTRAORDINARY</div>
-              <h2>Your imagination,<br /><em>rendered locally.</em></h2>
-              <p>Generate original images using models running on your own machine.</p>
-            </div>
-            <div className="intro-mark"><Aperture size={92} strokeWidth={0.7} /></div>
-          </section>
+          {page === "dashboard" && (
+            <DashboardPage
+              backendOk={backendOk}
+              comfy={comfy}
+              characters={characters}
+              loraCount={loras.length}
+              gallery={gallery}
+              trainingJobs={trainingJobs}
+              onNavigate={setPage}
+              onGenerateWithCharacter={handleGenerateWithCharacter}
+              onOpenGalleryItem={setViewerItem}
+            />
+          )}
 
-          <div className="workspace-grid">
-            <section className="panel prompt-panel">
-              <div className="panel-heading">
-                <div><span className="step">01</span><h3>Describe your image</h3></div>
-                <span className="subtle">TEXT TO IMAGE</span>
-              </div>
+          {page === "generate" && (
+            <GeneratePage
+              comfy={comfy}
+              workflows={workflows}
+              modelsInfo={modelsInfo}
+              loraOptions={loraOptions}
+              loraPresets={loraPresets}
+              generationPresets={generationPresets}
+              settings={activeSettings}
+              prefill={genPrefill}
+              onClearPrefill={() => setGenPrefill(null)}
+              onGalleryUpdated={() => refreshAll()}
+              onLoraPresetsChanged={refreshLoraPresets}
+              onOpenViewer={setViewerItem}
+              onEditImage={handleEditGalleryItem}
+              onToast={showToast}
+            />
+          )}
 
-              <label className="field-label" htmlFor="prompt">POSITIVE PROMPT</label>
-              <textarea
-                id="prompt"
-                value={prompt}
-                onChange={e => setPrompt(e.target.value)}
-                placeholder="Describe your subject, scene, atmosphere, lighting, camera angle and visual details..."
-              />
+          {page === "edit" && (
+            <EditPage
+              comfy={comfy}
+              workflows={workflows}
+              modelsInfo={modelsInfo}
+              loraOptions={loraOptions}
+              loraPresets={loraPresets}
+              gallery={gallery}
+              settings={activeSettings}
+              prefill={editPrefill}
+              onClearPrefill={() => setEditPrefill(null)}
+              onGalleryUpdated={() => refreshAll()}
+              onLoraPresetsChanged={refreshLoraPresets}
+              onOpenViewer={setViewerItem}
+              onToast={showToast}
+            />
+          )}
 
-              <div className="prompt-hint">
-                <Sparkles size={14} />
-                Describe what you want to see in your image.
-              </div>
+          {page === "train" && (
+            <TrainCharacterPage
+              trainingEnv={trainingEnv}
+              jobs={trainingJobs}
+              onRefreshAll={refreshAll}
+              onOpenCharacters={() => setPage("characters")}
+              onToast={showToast}
+            />
+          )}
 
-              <label className="field-label" htmlFor="negative-prompt">
-                NEGATIVE PROMPT
-              </label>
-              <textarea
-                id="negative-prompt"
-                value={negativePrompt}
-                onChange={e => setNegativePrompt(e.target.value)}
-                placeholder="Describe what you want the model to avoid..."
-              />
+          {page === "characters" && (
+            <CharactersPage
+              characters={characters}
+              loading={loadingData}
+              onGenerateWithCharacter={handleGenerateWithCharacter}
+              onEditWithCharacter={handleEditWithCharacter}
+              onGoTrain={() => setPage("train")}
+              onRefreshAll={refreshAll}
+              onToast={showToast}
+            />
+          )}
 
-              <div className="prompt-hint">
-                <AlertCircle size={14} />
-                Describe unwanted elements, such as blur, distortion, bad anatomy or watermarks.
-              </div>
+          {page === "models" && (
+            <ModelsPage
+              modelsInfo={modelsInfo}
+              loading={loadingData && !modelsInfo}
+              onRefresh={refreshModels}
+              onUseLora={handleUseLoraFromModels}
+              onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
+              onToast={showToast}
+            />
+          )}
 
-              <div className="controls-row">
-                <div className="control">
-                  <label className="field-label" htmlFor="workflow">WORKFLOW</label>
-                  <select
-                    id="workflow"
-                    value={workflow}
-                    onChange={e => setWorkflow(e.target.value)}
-                  >
-                    <option value="">Select API workflow</option>
-                    {workflows.map(w => <option key={w} value={w}>{w}</option>)}
-                  </select>
-                </div>
-                <div className="control">
-                  <label className="field-label">OUTPUT</label>
-                  <div className="static-control">Defined by workflow</div>
-                </div>
-              </div>
+          {page === "civitai" && (
+            <CivitaiImportPage onInstalled={refreshAll} onToast={showToast} />
+          )}
 
-              <button
-                className="generate-btn"
-                disabled={busy || !prompt.trim() || !workflow || !comfy.connected}
-                onClick={generate}
-              >
-                {busy ? <RefreshCw size={18} className="spin" /> : <Sparkles size={18} />}
-                {busy ? "Generating..." : "Generate image"}
-                <span>→</span>
-              </button>
+          {page === "gallery" && (
+            <GalleryPage
+              items={gallery}
+              characters={characters}
+              loading={loadingData}
+              onOpenViewer={setViewerItem}
+              onReusePrompt={handleReusePrompt}
+              onVariation={handleVariation}
+              onGoGenerate={() => setPage("generate")}
+              onRefreshAll={refreshAll}
+              onToast={showToast}
+            />
+          )}
 
-              <div className="status-message">
-                {comfy.connected ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
-                {message}
-              </div>
-            </section>
-
-            <section className="panel preview-panel">
-              <div className="panel-heading">
-                <div><span className="step">02</span><h3>Generation preview</h3></div>
-                <span className="subtle">OUTPUT</span>
-              </div>
-
-              {imageUrl ? (
-                <div className="generated-preview">
-                  <img src={imageUrl} alt="Generated image" />
-                  <div className="image-actions">
-                    <button onClick={downloadImage}>
-                      <Download size={16} /> Download
-                    </button>
-                    <button onClick={openImage}>
-                      <ExternalLink size={16} /> Open image
-                    </button>
-                  </div>
-                  <div className="preview-note">
-                    <FolderOpen size={14} /> {imageName}
-                  </div>
-                </div>
-              ) : (
-                <div className="preview-empty">
-                  <div className="preview-icon">
-                    {busy ? <RefreshCw size={30} className="spin" /> : <ImagePlus size={30} />}
-                  </div>
-                  <b>{busy ? "Creating your image..." : "Your canvas is waiting"}</b>
-                  <p>
-                    {busy
-                      ? "Your local AI engine is working. Your image will appear here when ready."
-                      : "Generated images will appear here after generation."}
-                  </p>
-                  <span className="preview-note">
-                    <FolderOpen size={14} /> Local output storage
-                  </span>
-                </div>
-              )}
-            </section>
-          </div>
-
-          <section className="bottom-row">
-            <div className="panel mini-panel">
-              <div className="panel-heading">
-                <h3>Recent prompts</h3>
-                <span className="subtle">{history.length} ITEMS</span>
-              </div>
-              {history.length ? history.map((item, i) => (
-                <button className="history-item" key={i} onClick={() => setPrompt(item)}>
-                  {item}
-                </button>
-              )) : <p className="muted">Your recent prompts will be listed here.</p>}
-            </div>
-
-            <div className="panel mini-panel">
-              <div className="panel-heading">
-                <h3>System connection</h3>
-                <span className="subtle">LOCALHOST</span>
-              </div>
-              <div className="connection-row"><span>API endpoint</span><code>127.0.0.1:8000</code></div>
-              <div className="connection-row"><span>ComfyUI endpoint</span><code>{comfy.url ?? "127.0.0.1:8188"}</code></div>
-              <div className="connection-row"><span>Backend</span><b>{backendOk ? "Ready" : "Not detected"}</b></div>
-            </div>
-          </section>
+          {page === "settings" && (
+            <SettingsPage
+              settingsInfo={settingsInfo}
+              workflows={workflows}
+              onSaved={(next) =>
+                setSettingsInfo((prev) => (prev ? { ...prev, settings: next } : null))
+              }
+              onRefreshAll={refreshAll}
+              onOpenSetupWizard={() => setShowSetupWizard(true)}
+              onToast={showToast}
+            />
+          )}
         </div>
       </main>
+
+      {showSetupWizard && (
+        <SetupWizard
+          onClose={() => setShowSetupWizard(false)}
+          onCompleted={refreshAll}
+        />
+      )}
+
+      {viewerItem && (
+        <ImageLightbox
+          item={viewerItem}
+          onClose={() => setViewerItem(null)}
+          onReusePrompt={handleReusePrompt}
+          onVariation={handleVariation}
+          onEdit={handleEditGalleryItem}
+          onDelete={(item) => setLightboxDeleteItem(item)}
+        />
+      )}
+
+      {lightboxDeleteItem && (
+        <ConfirmModal
+          title="Delete image from Gallery?"
+          description="This permanently removes the image file and its metadata from your local Gallery."
+          onCancel={() => setLightboxDeleteItem(null)}
+          onConfirm={confirmLightboxDelete}
+        />
+      )}
+
+      {toast && (
+        <div className={`toast ${toast.type}`}>
+          {toast.type === "success" ? (
+            <CheckCircle2 size={16} color="#63d6a1" />
+          ) : toast.type === "error" ? (
+            <AlertCircle size={16} color="#ef7777" />
+          ) : (
+            <Info size={16} color="#b49aff" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
     </div>
   );
 }
