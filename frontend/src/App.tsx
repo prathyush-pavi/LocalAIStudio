@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Cpu, Info } from "lucide-react";
 import { api, buildLoraOptions } from "./api";
 import { ConfirmModal } from "./components/ConfirmModal";
-import { DesktopSplash } from "./components/DesktopSplash";
 import { ImageLightbox } from "./components/ImageLightbox";
 import { SetupWizard } from "./components/SetupWizard";
 import { Sidebar } from "./components/Sidebar";
@@ -477,12 +476,6 @@ export default function App() {
           <span>{toast.message}</span>
         </div>
       )}
-
-      <DesktopSplash
-        backendOk={backendOk}
-        comfyConnected={comfy.connected}
-        onBackendReady={refreshAll}
-      />
     </div>
   );
 }

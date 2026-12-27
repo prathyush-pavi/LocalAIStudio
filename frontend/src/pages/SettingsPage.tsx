@@ -296,7 +296,7 @@ export function SettingsPage({
             </label>
             <label className="checkbox-row">
               <input type="checkbox" checked={cfgDraft.auto_start_comfyui} onChange={(e) => setCfgDraft({ ...cfgDraft, auto_start_comfyui: e.target.checked })} />
-              <span>Auto-start ComfyUI when launching desktop app</span>
+              <span>Auto-start ComfyUI when launching LocalAI Studio</span>
             </label>
           </div>
           <button className="btn-primary" onClick={handleSaveConfig} disabled={savingCfg}>
