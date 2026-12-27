@@ -259,6 +259,15 @@ class ServiceManager:
             get_logger().info("Stopped managed ComfyUI process.")
         return self.get_comfy_status()
 
+    def stop_managed_comfyui(self) -> dict[str, Any]:
+        """Stop ComfyUI ONLY if it was started and is currently managed by this backend."""
+        with self._lock:
+            is_managed = self._comfy_managed and self._comfy_process is not None and self._comfy_process.poll() is None
+        if not is_managed:
+            get_logger().info("Skipping ComfyUI stop on exit: instance is not managed by Studio.")
+            return self.get_comfy_status()
+        return self.stop_comfyui()
+
     def restart_comfyui(self) -> dict[str, Any]:
         self.stop_comfyui()
         time.sleep(0.5)

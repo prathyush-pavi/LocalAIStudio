@@ -1311,6 +1311,11 @@ async def stop_comfyui_service():
     return service_manager.stop_comfyui()
 
 
+@app.post("/api/services/comfyui/stop-managed")
+async def stop_managed_comfyui_service():
+    return service_manager.stop_managed_comfyui()
+
+
 @app.post("/api/services/comfyui/restart")
 async def restart_comfyui_service():
     return service_manager.restart_comfyui()

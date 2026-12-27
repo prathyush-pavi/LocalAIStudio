@@ -1,7 +1,7 @@
 [package]
 name = "local-ai-studio"
-version = "0.1.0"
-description = "Local AI image generation and editing studio"
+version = "0.6.0"
+description = "Local AI image generation, editing, and character LoRA training studio"
 authors = ["LocalAI Studio"]
 edition = "2021"
 
@@ -10,6 +10,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

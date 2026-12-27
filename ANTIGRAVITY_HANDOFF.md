@@ -1,9 +1,9 @@
 # LocalAI Studio — Antigravity Handoff & Recovery Document
 
-Last updated: `2026-12-23`
+Last updated: `2026-12-27`
 Branch: `feature/character-lora-training`
 Remote: `https://github.com/prathyush-pavi/LocalAIStudio.git` (private)
-Latest milestone: **v0.6.0 — Multi-Checkpoint, Multi-LoRA, Compatibility Engine, Civitai Importer, Service Manager & Setup Wizard**
+Latest milestone: **v0.6.0 — Standalone Tauri Windows Desktop Application & Installers (Phases 6 & 8 Completed)**
 
 ## Current Phase Status
 
@@ -15,83 +15,73 @@ Latest milestone: **v0.6.0 — Multi-Checkpoint, Multi-LoRA, Compatibility Engin
 | Phase 3 | Multi-LoRA sequential chaining (`LoraLoader` stack), independent model/CLIP strengths, saved combos, compatibility engine, presets & 2-pass High-Res Refine | **Completed** |
 | Phase 4 | Civitai official API importer (URL fetch, version/file selection, background download, cancel/retry, SHA256 verification, masked local token) | **Completed** |
 | Phase 5 | Backend Service Manager (ComfyUI start/stop/restart, duplicate prevention, `--lowvram`, hardware probe, diagnostics log export) & First-Run Setup Wizard UI | **Completed** |
-| Phase 6 | Tauri 2 desktop shell integration (FastAPI sidecar spawn/shutdown in `src-tauri/src/main.rs`) | **Blocked — Rust (`cargo`/`rustc`) not installed** |
-| Phase 7 | First-run setup wizard UI | **Completed** (automated backend verification included) |
-| Phase 8 | Windows installer build (`.msi` / NSIS `.exe`) + desktop icon | **Blocked — Rust toolchain & Tauri build prerequisites required** |
-| Phase 9 | Live multi-checkpoint download + dual-LoRA ComfyUI render + installed desktop E2E testing | **Partially completed** (single LoRA, base gen, img2img edit, training smoke test previously verified; multi-checkpoint live switch & real Civitai file download not yet run) |
-| Phase 10 | Final documentation & handover | **Pending Phase 6–9** |
+| Phase 6 | Tauri 2 desktop shell integration (native window, zero-console FastAPI + ComfyUI `--lowvram` lifecycle, safe managed-only shutdown, startup splash, native folder picker) | **Completed & Live-Tested** |
+| Phase 7 | First-run setup wizard UI | **Completed** |
+| Phase 8 | Windows packaging & installers (NSIS `.exe` + WiX `.msi`, alpha-blended aperture icons, Desktop & Start Menu shortcuts, current-user install, weights & data outside installer) | **Completed & Live-Tested** |
+| Phase 9 | Live multi-checkpoint download + dual-LoRA ComfyUI render + full UI click-through | **Partially completed** (installed app launch, auto-start, Dr Doom generation, clean shutdown, external-process safety all verified live; second checkpoint download & dual-LoRA live render pending online Civitai access) |
+| Phase 10 | Final documentation & handover | **Pending Phase 9** |
 
 ## Preserved User Data (Verified Intact)
 
-- **SQLite database**: `backend/localai_studio.db` (safe additive migrations only — `model_overrides`, `lora_presets`, and new `gallery_images` columns added without dropping or overwriting rows)
-- **Characters**: `Dr Doom` (`id: 435a5384efe7`, trigger word `mychar_001`, LoRA `dr_doom_64f7e474.safetensors`, verified `sd15` / high confidence)
-- **Training jobs**: `1` completed job preserved (`64f7e474-b446-48da-b536-1563bde71f12`)
-- **Gallery images**: `8` images preserved on disk in `backend/gallery_images/` and in SQLite
+- **SQLite database**: `backend/localai_studio.db` untouched and preserved outside the installer
+- **Characters**: `Dr Doom` (`id: 435a5384efe7`, trigger word `mychar_001`, LoRA `dr_doom_64f7e474.safetensors`, `sd15`/high confidence)
+- **Gallery images**: original `8` images preserved in `backend/gallery_images/` (temporary desktop test image deleted after verification)
+- **Training data & outputs**: preserved under `backend/training_data/` and `backend/training_outputs/`
 - **Settings**: preserved in `app_settings`
-- **Git hygiene**: `.gitignore` updated to exclude `backend/gallery_images/`, `backend/training_outputs/`, `backend/app_config.json`, `backend/secrets.json`, `backend/logs/`, `*.db*`, `*.part`, `*.safetensors`, `*.before-*`, `backend/training_engine/venv/`. Removed stale `backend/app/main.py.before-lora`.
+- **Model weights**: remain outside the installer inside ComfyUI's `models/` directory
 
-## Files Created / Modified in v0.6.0
+## Files Created / Modified in Phases 6 & 8
+
+### Desktop Shell (`frontend/src-tauri/`)
+- `Cargo.toml` — added minimal dependencies `serde` and `serde_json` (zero TLS/async bloat; raw localhost TCP HTTP health/shutdown checks via `std::net::TcpStream`).
+- `tauri.conf.json` — bumped version to `0.6.0`, configured icons, window geometry, and Windows NSIS (`installMode: "currentUser"`) + MSI bundle settings.
+- `src/main.rs` — full sidecar lifecycle manager:
+  - Dynamic backend discovery (env override → runtime `%APPDATA%\com.localaistudio.desktop\launcher.json` → relative parent walk from exe/cwd; zero hardcoded dev paths in binary).
+  - Duplicate-process prevention (attaches to existing healthy backend on `:8000` with `backend_managed = false`).
+  - Launches FastAPI with `CREATE_NO_WINDOW` (no console flash) and logs to `backend/logs/desktop-backend.log`.
+  - Triggers `POST /api/services/comfyui/start` automatically once FastAPI is ready (respecting `auto_start_comfyui` and `--lowvram`).
+  - Safe shutdown on `RunEvent::Exit`: calls `POST /api/services/comfyui/stop-managed` and terminates FastAPI **only** if started by this app instance.
+  - Exposes IPC commands: `get_desktop_status`, `retry_backend_start`, `set_backend_dir`, `choose_backend_dir` (native Windows `FolderBrowserDialog`).
+- `icons/` *(new)* — alpha-blended aperture brand icons (`32x32.png`, `64x64.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, multi-size `icon.ico`).
 
 ### Backend (`backend/app/`)
-- `config.py` — dynamic path discovery (`app_config.json` + `.env` + auto-discovery of ComfyUI dir & Python venv), secure local `secrets.json` token helper (masked status only, never exposes raw token).
-- `models_engine.py` *(new)* — pure-Python `.safetensors` header inspector, model-family detection (`sd15`, `sdxl`, `pony`, `illustrious`, `flux`, `unknown`), compatibility validator, model-family recommended settings & presets (including 16:9 / 21:9 / 9:16 wallpapers), sequential multi-LoRA workflow builder, real `CheckpointLoaderSimple` switching, optional 2-pass `LatentUpscaleBy` + second `KSampler` high-res refine.
-- `civitai.py` *(new)* — Civitai URL parser, official REST API client, background `DownloadManager` with progress %, speed, cancel, retry, SHA256 verification, atomic `.part` → `.safetensors` install, token redaction in error messages.
-- `services.py` *(new)* — NVIDIA GPU/VRAM/RAM/disk hardware probe, setup report checks, managed ComfyUI process lifecycle (`start`/`stop`/`restart`, duplicate detection, `--lowvram`), rotating diagnostic logs (`backend/logs/studio.log`, `comfyui.log`).
-- `comfy.py` — dynamic `base_url` property, added `interrupt()` and `free_memory()`.
-- `storage.py` — additive schema migrations (`model_overrides`, `lora_presets`, extra `gallery_images` metadata columns) + CRUD helpers.
-- `training.py` — uses dynamic `get_loras_dir()`, `get_checkpoints_dir()`, `get_datasets_dir()`.
-- `main.py` — wired all 55 unique API routes (0 duplicates), preserved all existing routes.
+- `services.py` — added `stop_managed_comfyui()` (never stops external ComfyUI instances).
+- `main.py` — added `POST /api/services/comfyui/stop-managed`.
 
 ### Frontend (`frontend/src/`)
-- `types.ts`, `api.ts` — full TypeScript models & typed API client (incl. Blob downloads).
-- `components/Sidebar.tsx` — updated navigation (`Dashboard`, `Generate`, `Edit`, `Train Character`, `Characters`, `Model Manager`, `Civitai Import`, `Gallery`, `Settings`).
-- `components/MultiLoraPanel.tsx` *(new)* — multi-LoRA stack, enable/disable toggle, independent Model & CLIP strengths, compatibility warnings/errors, trigger word insertion, saved LoRA combos.
-- `components/SetupWizard.tsx` *(new)* — hardware & service check wizard modal with Start ComfyUI and Re-scan.
-- `components/ImageLightbox.tsx` — displays checkpoint, multi-LoRA list, sampler/scheduler, seed.
-- `pages/CivitaiImportPage.tsx` *(new)* — URL fetch, version/file picker, preview images, download progress, cancel/retry, SHA256 status.
-- `pages/ModelsPage.tsx` — Multi-Checkpoint + LoRA Model Manager with family override & active checkpoint switcher.
-- `pages/GeneratePage.tsx` — checkpoint selector, Multi-LoRA stack, compatibility blocking, style/wallpaper presets, 2-pass High-Res Refine toggle, sampler/scheduler/batch size/seed, cancel generation button.
-- `pages/EditPage.tsx` — checkpoint selector + Multi-LoRA stack for real ComfyUI img2img.
-- `pages/GalleryPage.tsx` — sorting, checkpoint/multi-LoRA metadata, regenerate with original settings.
-- `pages/SettingsPage.tsx` — defaults, ComfyUI service controls, Free VRAM request, Civitai API token, storage paths, low-VRAM toggle, diagnostics log viewer/export.
-- `App.tsx` — unified state & routing.
+- `components/DesktopSplash.tsx` *(new)* — native startup splash showing live FastAPI + ComfyUI `--lowvram` startup states, log tail on errors, Retry button, and native "Locate Backend Folder" button if unconfigured. No-op in normal browser mode.
+- `App.tsx` — mounted `<DesktopSplash />`.
 
-### Root
-- `Start-LocalAI-Studio.bat` *(new)* — double-click launcher that starts FastAPI (if stopped), triggers managed ComfyUI startup via API, starts Vite (if stopped), and opens the app.
-- `.gitignore` — updated exclusions for user data, DBs, logs, secrets, and weights.
+## Build Artifacts (gitignored)
 
-## Verification Results
+- Executable: `frontend/src-tauri/target/release/local-ai-studio.exe`
+- NSIS Installer: `frontend/src-tauri/target/release/bundle/nsis/LocalAI Studio_0.6.0_x64-setup.exe` (`2.00 MiB`)
+- MSI Installer: `frontend/src-tauri/target/release/bundle/msi/LocalAI Studio_0.6.0_x64_en-US.msi` (`2.91 MiB`)
+- Installed location: `%LOCALAPPDATA%\LocalAI Studio\local-ai-studio.exe`
+- Shortcuts created:
+  - Desktop: `%USERPROFILE%\Desktop\LocalAI Studio.lnk`
+  - Start Menu: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\LocalAI Studio.lnk`
 
-### Passed
-- `py_compile` across all 8 backend Python files: **PASS** (exit `0`)
-- `npm run build` (`tsc && vite build`): **PASS** (`dist/assets/index-D5vSdRc3.js`, 0 TypeScript errors, 3.48s)
-- Comprehensive Python verification suite:
-  - `ROUTES_UNIQUE`: 55 endpoints, 0 duplicates
-  - `DB_PRESERVED`: 1 character (`Dr Doom` / `mychar_001`), 8 gallery images
-  - `MODEL_DETECTION`: `v1-5-pruned-emaonly.safetensors` (`sd15`/high), `dr_doom_64f7e474.safetensors` (`sd15`/high)
-  - `COMPATIBILITY_ENGINE`: SD15+SD15=OK, SDXL+SD15=REJECT, SDXL+Pony=WARN
-  - `MULTI_LORA_CHAIN_AND_REFINE`: `72 → 100 → 101 → 76`, `200 → 201 → 77` (`768×432 → 1152×648`)
-  - `DISABLED_LORA_OMITTED`: PASS
-  - `LORA_PRESET_CRUD`: PASS
-  - `CIVITAI_URL_PARSER`: PASS
-  - `SETUP_REPORT`: GPU `NVIDIA GeForce RTX 4050 Laptop GPU`, RAM `15.6 GB`, Disk Free `59.3 GB`
-  - `TOKEN_MASKING`: PASS (`{'configured': False, 'hint': ''}`)
+## Real Unmocked Verification Results
 
-### Blocked / Not Yet Tested
-- **Tauri desktop `.exe` / `.msi` / NSIS installer build**: **BLOCKED** — `cargo` and `rustc` are not installed on this machine (`C:\Users\prath\.cargo\bin\cargo.exe` does not exist).
-- **Interactive browser click-through**: Chrome remote debugging (`DevToolsActivePort`) was unavailable earlier.
-- **Second checkpoint live switch & real Civitai model download**: not yet run end-to-end on disk. Live Civitai API fetch returned `ConnectError: [Errno 11001] getaddrinfo failed` (DNS/network unavailable in this environment).
+| Test | Result | Evidence |
+| --- | --- | --- |
+| Toolchain check | PASS | `rustc 1.100.1`, `cargo 1.100.1`, `x86_64-pc-windows-msvc`, VS Community 18 MSVC, Windows SDK `10.0.28000.0`, `tauri-cli 2.13.1` |
+| Backend syntax (`py_compile`) | PASS | `services.py`, `main.py` exit `0` |
+| Frontend build (`tsc && vite build`) | PASS | Built in `2.26s` (`dist/assets/index-C_sjWDAs.js`, 0 errors) |
+| Tauri release + NSIS + MSI build | PASS | Built in `4m 11s` with 0 errors (`2.00 MiB` NSIS, `2.91 MiB` MSI) |
+| NSIS silent install + shortcuts | PASS | Exit code `0`; installed exe, Desktop shortcut, and Start Menu shortcut all verified |
+| Portable exe auto-start (`target/release`) | PASS | FastAPI ready in `4s`, ComfyUI `--lowvram` ready in `14s` (`managed=True`), window title `'LocalAI Studio'` (`Responding: True`), WebView2 API calls all `200 OK` |
+| Installed exe auto-start (`%LOCALAPPDATA%`) | PASS | FastAPI ready in `3s`, ComfyUI `--lowvram` ready in `9s` (`managed=True`), `Dr Doom [mychar_001]` & `8` gallery images intact |
+| Real Dr Doom generation via installed app | PASS | Completed in `27.7s` (`v1-5-pruned-emaonly.safetensors`, `dr_doom_64f7e474.safetensors`, `dpmpp_2m/karras`, `418,281 bytes` PNG); temporary image cleaned up |
+| Graceful shutdown (`CloseMainWindow`) | PASS | `ExitCode=0`; Port `8000` listening: `False`, Port `8188` listening: `False` |
+| External-process safety test | PASS | External FastAPI started before app launch survived app close (`alive=True`, Port `8000` listening: `True`) |
 
-## How to Run Right Now
-Double-click `Start-LocalAI-Studio.bat` in `c:\Users\prath\Downloads\LocalAIStudio-starter\LocalAIStudio\` — it automatically starts FastAPI, asks the backend to start ComfyUI in `--lowvram` mode (if not already running), starts the UI, and opens `http://127.0.0.1:5173`.
+### Known Minor Polish / Not Yet Tested
+- `launcher.json` stores Rust `canonicalize()` path with the Windows verbatim prefix (`\\?\C:\...`). Windows/Python handle it cleanly, but stripping `\\?\` is nicer for readability in future edits.
+- **Not yet tested live**: downloading a second real checkpoint/LoRA from Civitai (network/DNS was unavailable previously), switching checkpoints without restart on a second checkpoint, dual-LoRA live render, and MSI installer run (NSIS installer was installed and verified end-to-end).
 
-## Next Steps (Continuation Prompt)
-1. Install Rust (`rustup`) and Visual Studio Build Tools C++ workload (required for Tauri 2 Windows builds), plus create a proper `.ico`/`.png` icon under `frontend/src-tauri/icons/`.
-2. Update `frontend/src-tauri/src/main.rs` and `tauri.conf.json` to spawn/monitor/shut down the FastAPI backend automatically on launch/exit (avoiding duplicate processes) and run `npm run tauri build`.
-3. Download one real small SD 1.5 LoRA and/or checkpoint via the **Civitai Import** page and verify SHA256 check, checkpoint switching without restart, dual-LoRA generation, and compatibility rejection live against ComfyUI.
-4. Enable Chrome remote debugging (or test directly inside the Tauri window) to complete the interactive UI checklist.
-
-### Copyable Continuation Prompt
-```
-Read ANTIGRAVITY_HANDOFF.md in c:\Users\prath\Downloads\LocalAIStudio-starter\LocalAIStudio and inspect the current project state (git status, git log, frontend/src-tauri/). Continue from Phase 6 (Tauri desktop integration & Windows installer), check whether Rust/cargo is now installed, wire FastAPI sidecar lifecycle into src-tauri/src/main.rs, add app icons, test real Civitai import + checkpoint switching + multi-LoRA generation live, and update ANTIGRAVITY_HANDOFF.md before creating a milestone Git commit.
-```
+## Next Steps (Phase 9 & 10)
+1. Use the installed **LocalAI Studio** desktop shortcut directly to test all UI pages interactively.
+2. When online, test Civitai Import with a small real SD 1.5 LoRA and a second checkpoint, verify SHA256 verification, switch checkpoints without restart, and run a dual-LoRA generation.
+3. Update `README.md` with standalone Windows desktop instructions (Phase 10) and optionally add automatic minor path prefix stripping (`\\?\`) in `src-tauri/src/main.rs`.
