@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$NoBrowser,
     [switch]$ExitAfterReady
 )
@@ -204,7 +204,7 @@ try {
     }
 
     if ($ExitAfterReady) {
-        Write-Host "ExitAfterReady specified — stopping launcher-owned test processes."
+        Write-Host "ExitAfterReady specified - stopping launcher-owned test processes."
         exit 0
     }
 

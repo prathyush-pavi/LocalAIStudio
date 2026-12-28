@@ -1,9 +1,23 @@
 # LocalAI Studio — Antigravity Handoff & Recovery Document
 
-Last updated: `2026-12-27`
+Last updated: `2026-12-28`
 Branch: `feature/character-lora-training`
 Remote: `https://github.com/prathyush-pavi/LocalAIStudio.git` (private)
 Current architecture: **Browser-only React + TypeScript + Vite frontend, FastAPI backend, ComfyUI engine, Kohya sd-scripts training, SQLite database** (Tauri desktop shell removed)
+
+## Latest Fix (`2026-12-28`) — Browser Launcher PowerShell 5.1 Parser Error
+- **Root cause**: `scripts/start-studio.ps1` was saved as UTF-8 **without** BOM and contained one non-ASCII em-dash `—` (`U+2014`, UTF-8 bytes `E2 80 94`) on line 207 (`"ExitAfterReady specified — stopping launcher-owned test processes."`). Windows PowerShell 5.1 reads BOM-less `.ps1` files as Windows-1252, turning `E2 80 94` into `â€”`, where byte `0x94` (`”`) is treated as a closing double-quote terminator. That prematurely ended the string and produced 4 cascading parser errors on lines 212, 206, 73, and 218.
+- **Fix applied**:
+  - Replaced `—` on line 207 of `scripts/start-studio.ps1` with plain ASCII `-`.
+  - Saved `scripts/start-studio.ps1` as **UTF-8 with BOM** (`EF BB BF`) with Windows CRLF line endings.
+  - Verified `scripts/start-studio.ps1` and `Start-LocalAI-Studio.bat` both have **0 non-ASCII characters**.
+  - Kept `Start-LocalAI-Studio.bat` compatible and unchanged.
+- **Verification**:
+  - PowerShell 5.1 AST parser (`[System.Management.Automation.Language.Parser]::ParseFile`): **0 errors** (previously 4 errors).
+  - Launcher run (`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-studio.ps1 -NoBrowser -ExitAfterReady`): **PASS (exit 0)** — started FastAPI (`PID 11928`, port `8000`) and Vite (`PID 6532`, port `5173`), detected and reused already-running ComfyUI (`PID 24280`, port `8188`), stopped ONLY `PID 6532` and `PID 11928` on exit, left external ComfyUI `PID 24280` untouched.
+  - Frontend production build (`npm run build` / `tsc && vite build`): **PASS** (`1.51s`, `dist/assets/index-Cp0lzlrj.js`, 0 errors).
+  - Backend syntax check (`py_compile` on all 8 modules in `backend/app/`): **PASS**.
+  - **Not tested**: full cold-start of ComfyUI itself (external ComfyUI `PID 24280` was already running and intentionally left untouched) and interactive browser click-through (user can double-click `Start-LocalAI-Studio.bat` directly to open in their browser).
 
 ## Project Objective
 Restore LocalAI Studio as a clean, reliable **browser-based React application** with zero Tauri/Rust dependencies, preserving all existing AI features and user data, with a safe double-click Windows `.bat` launcher.
