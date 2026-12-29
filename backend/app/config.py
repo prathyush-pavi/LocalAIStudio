@@ -230,3 +230,32 @@ def get_civitai_token_status() -> dict[str, Any]:
         return {"configured": False, "hint": ""}
     hint = f"••••{token[-4:]}" if len(token) >= 4 else "••••"
     return {"configured": True, "hint": hint}
+
+
+def get_hf_token() -> str:
+    for env_key in ("HF_TOKEN", "HUGGINGFACE_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        env_tok = os.environ.get(env_key, "").strip()
+        if env_tok:
+            return env_tok
+    with _config_lock:
+        return str(_read_secrets().get("hf_token") or "").strip()
+
+
+def set_hf_token(token: str) -> dict[str, Any]:
+    cleaned = token.strip()
+    with _config_lock:
+        data = _read_secrets()
+        if cleaned:
+            data["hf_token"] = cleaned
+        else:
+            data.pop("hf_token", None)
+        SECRETS_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return get_hf_token_status()
+
+
+def get_hf_token_status() -> dict[str, Any]:
+    token = get_hf_token()
+    if not token:
+        return {"configured": False, "hint": ""}
+    hint = f"••••{token[-4:]}" if len(token) >= 4 else "••••"
+    return {"configured": True, "hint": hint}

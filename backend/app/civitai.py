@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -11,7 +12,8 @@ from typing import Any
 
 import httpx
 
-from .config import get_checkpoints_dir, get_civitai_token, get_loras_dir
+from .config import get_checkpoints_dir, get_civitai_token, get_hf_token, get_loras_dir
+from .models_engine import read_safetensors_header
 
 
 CIVITAI_API_BASE = "https://civitai.com/api/v1"
@@ -198,10 +200,13 @@ class DownloadManager:
         filename: str,
         install_type: str,
         expected_sha256: str | None = None,
+        expected_size_bytes: int = 0,
         model_name: str = "",
         version_name: str = "",
         family: str = "unknown",
         trained_words: list[str] | None = None,
+        source: str = "civitai",
+        overwrite: bool = False,
         on_complete=None,
     ) -> dict[str, Any]:
         if install_type not in ("checkpoint", "lora"):
@@ -209,16 +214,40 @@ class DownloadManager:
 
         safe_name = _safe_filename(filename)
         if not safe_name.lower().endswith((".safetensors", ".ckpt", ".pt", ".pth")):
-            raise ValueError("Unsupported model file format.")
+            raise ValueError("Unsupported model file format. SafeTensors (.safetensors) is strongly preferred.")
 
         target_dir = get_checkpoints_dir() if install_type == "checkpoint" else get_loras_dir()
         target_dir.mkdir(parents=True, exist_ok=True)
         destination = target_dir / safe_name
 
+        # Duplicate detection: active download or already installed file
+        with self._lock:
+            for existing in self._downloads.values():
+                if (
+                    existing["filename"].lower() == safe_name.lower()
+                    and existing["install_type"] == install_type
+                    and existing["status"] in ("queued", "downloading", "verifying")
+                ):
+                    raise ValueError(f"'{safe_name}' is already being downloaded.")
+
+        if destination.is_file() and not overwrite:
+            raise ValueError(f"'{safe_name}' is already installed in {install_type}s.")
+
+        # Disk space pre-check (keep >= 1 GB free buffer)
+        free_bytes = shutil.disk_usage(str(target_dir)).free
+        needed_bytes = max(int(expected_size_bytes or 0), 0) + (1024**3)
+        if free_bytes < needed_bytes:
+            free_gb = free_bytes / (1024**3)
+            need_gb = max(expected_size_bytes, 0) / (1024**3)
+            raise RuntimeError(
+                f"Insufficient disk space: {free_gb:.1f} GB free, need ~{need_gb:.1f} GB plus 1 GB safety buffer."
+            )
+
         download_id = uuid.uuid4().hex[:12]
         cancel_event = threading.Event()
         record: dict[str, Any] = {
             "id": download_id,
+            "source": source,
             "filename": safe_name,
             "model_name": model_name or safe_name,
             "version_name": version_name,
@@ -232,7 +261,7 @@ class DownloadManager:
             "hash_verified": None,
             "status": "queued",
             "downloaded_bytes": 0,
-            "total_bytes": 0,
+            "total_bytes": int(expected_size_bytes or 0),
             "progress_percent": 0.0,
             "speed_bps": 0,
             "error": None,
@@ -261,10 +290,12 @@ class DownloadManager:
             filename=old["filename"],
             install_type=old["install_type"],
             expected_sha256=old.get("expected_sha256"),
+            expected_size_bytes=old.get("total_bytes") or 0,
             model_name=old.get("model_name", ""),
             version_name=old.get("version_name", ""),
             family=old.get("family", "unknown"),
             trained_words=old.get("trained_words") or [],
+            source=old.get("source") or "civitai",
             on_complete=on_complete,
         )
 
@@ -276,30 +307,40 @@ class DownloadManager:
         destination = Path(item["destination"])
         part_path = destination.with_suffix(destination.suffix + ".part")
         url = item["download_url"]
-        token = get_civitai_token()
-        if token and "token=" not in url and "civitai.com" in url:
+        civitai_token = get_civitai_token()
+        hf_token = get_hf_token()
+        headers = {"User-Agent": "LocalAIStudio/0.7"}
+
+        if civitai_token and "token=" not in url and "civitai.com" in url:
             sep = "&" if "?" in url else "?"
-            url = f"{url}{sep}token={token}"
+            url = f"{url}{sep}token={civitai_token}"
+        elif hf_token and "huggingface.co" in url:
+            headers["Authorization"] = f"Bearer {hf_token}"
 
         try:
             with self._lock:
                 self._downloads[download_id]["status"] = "downloading"
 
-            headers = {"User-Agent": "LocalAIStudio/0.6"}
             sha = hashlib.sha256()
             downloaded = 0
             t_start = time.time()
 
             with httpx.stream("GET", url, headers=headers, timeout=60.0, follow_redirects=True) as resp:
                 if resp.status_code == 401:
-                    raise PermissionError("Authentication required. Add your Civitai API token in Settings.")
+                    raise PermissionError("Authentication required. Add your API token in Settings.")
                 if resp.status_code == 403:
-                    raise PermissionError("Access denied by Civitai. Check your API token and model permissions.")
+                    raise PermissionError("Access denied. Check your API token and accept any model license.")
                 resp.raise_for_status()
 
                 total = int(resp.headers.get("Content-Length") or 0)
-                with self._lock:
-                    self._downloads[download_id]["total_bytes"] = total
+                if total > 0:
+                    free_now = shutil.disk_usage(str(destination.parent)).free
+                    if free_now < total + (512 * 1024 * 1024):
+                        raise RuntimeError(
+                            f"Insufficient disk space ({free_now / (1024**3):.1f} GB free for a {total / (1024**3):.1f} GB file)."
+                        )
+                    with self._lock:
+                        self._downloads[download_id]["total_bytes"] = total
 
                 with open(part_path, "wb") as out:
                     for chunk in resp.iter_bytes(chunk_size=1024 * 512):
@@ -318,6 +359,12 @@ class DownloadManager:
 
             with self._lock:
                 self._downloads[download_id]["status"] = "verifying"
+
+            # Verify SafeTensors header before installing (catches HTML error/login pages)
+            if destination.suffix.lower() == ".safetensors":
+                _, _, st_err = read_safetensors_header(part_path)
+                if st_err:
+                    raise ValueError(f"Downloaded file is not a valid SafeTensors model ({st_err}).")
 
             actual_hash = sha.hexdigest().upper()
             expected_hash = item.get("expected_sha256")
@@ -367,8 +414,9 @@ class DownloadManager:
                     pass
             # Never leak tokens in error messages
             msg = str(exc)
-            if token:
-                msg = msg.replace(token, "[REDACTED]")
+            for secret in (civitai_token, hf_token):
+                if secret:
+                    msg = msg.replace(secret, "[REDACTED]")
             with self._lock:
                 d = self._downloads[download_id]
                 d["status"] = "failed"

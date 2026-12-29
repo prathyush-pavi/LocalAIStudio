@@ -12,13 +12,17 @@ import {
   X,
 } from "lucide-react";
 import { api, formatDate } from "../api";
-import type { TrainingJob } from "../types";
+import type { DatasetSummary, TrainingJob } from "../types";
 
 type TrainCharacterPageProps = {
   trainingEnv: { available: boolean; message: string };
   jobs: TrainingJob[];
+  datasets: DatasetSummary[];
+  initialDataset: DatasetSummary | null;
+  onClearInitialDataset: () => void;
   onRefreshAll: () => Promise<void>;
   onOpenCharacters: () => void;
+  onOpenDatasets: () => void;
   onToast: (msg: string, type?: "success" | "error" | "info") => void;
 };
 
@@ -53,14 +57,24 @@ function makeTriggerWord(name: string): string {
 export function TrainCharacterPage({
   trainingEnv,
   jobs,
+  datasets,
+  initialDataset,
+  onClearInitialDataset,
   onRefreshAll,
   onOpenCharacters,
+  onOpenDatasets,
   onToast,
 }: TrainCharacterPageProps) {
-  const [characterName, setCharacterName] = useState("");
-  const [triggerWord, setTriggerWord] = useState(() => makeTriggerWord("char"));
+  const [sourceMode, setSourceMode] = useState<"upload" | "dataset">(
+    initialDataset ? "dataset" : "upload"
+  );
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string>(initialDataset?.id ?? "");
+  const [characterName, setCharacterName] = useState(initialDataset?.name ?? "");
+  const [triggerWord, setTriggerWord] = useState(
+    () => initialDataset?.trigger_word || makeTriggerWord("char")
+  );
   const [epochs, setEpochs] = useState(5);
-  const [repeats, setRepeats] = useState(10);
+  const [repeats, setRepeats] = useState(initialDataset?.repeats ?? 10);
   const [networkDim, setNetworkDim] = useState(16);
   const [networkAlpha, setNetworkAlpha] = useState(16);
   const [files, setFiles] = useState<LocalFile[]>([]);
@@ -76,6 +90,17 @@ export function TrainCharacterPage({
   const [showLog, setShowLog] = useState(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Hydrate when sent directly from Dataset Manager
+  useEffect(() => {
+    if (!initialDataset) return;
+    setSourceMode("dataset");
+    setSelectedDatasetId(initialDataset.id);
+    setCharacterName(initialDataset.name);
+    if (initialDataset.trigger_word) setTriggerWord(initialDataset.trigger_word);
+    setRepeats(initialDataset.repeats);
+    onClearInitialDataset();
+  }, [initialDataset]);
 
   // Pick up any currently running job automatically
   useEffect(() => {
@@ -189,9 +214,20 @@ export function TrainCharacterPage({
       setErrorMsg("Trigger word must use only letters, numbers, and underscores (min 2 chars).");
       return;
     }
-    if (files.length < 2) {
+    if (sourceMode === "upload" && files.length < 2) {
       setErrorMsg("Upload at least 2 reference images (10–25 varied images recommended).");
       return;
+    }
+    const chosenDataset = datasets.find((d) => d.id === selectedDatasetId) ?? null;
+    if (sourceMode === "dataset") {
+      if (!chosenDataset) {
+        setErrorMsg("Select a dataset from the Dataset Manager list.");
+        return;
+      }
+      if (!chosenDataset.ready) {
+        setErrorMsg("Selected dataset has missing captions or invalid files. Open Dataset Manager to fix it first.");
+        return;
+      }
     }
     if (!trainingEnv.available) {
       setErrorMsg(trainingEnv.message || "Training environment is not ready.");
@@ -200,25 +236,34 @@ export function TrainCharacterPage({
 
     setSubmitting(true);
     try {
-      setSubmitPhase("Preparing dataset & uploading images...");
-      const formData = new FormData();
-      formData.append("character_name", cleanName);
-      formData.append("trigger_word", cleanTrigger);
-      formData.append("repeats", String(repeats));
-      for (const item of files) {
-        formData.append("files", item.file);
+      let targetCharId = "";
+      let targetRepeats = repeats;
+
+      if (sourceMode === "dataset" && chosenDataset) {
+        targetCharId = chosenDataset.id;
+        targetRepeats = chosenDataset.repeats;
+      } else {
+        setSubmitPhase("Preparing dataset & uploading images...");
+        const formData = new FormData();
+        formData.append("character_name", cleanName);
+        formData.append("trigger_word", cleanTrigger);
+        formData.append("repeats", String(repeats));
+        for (const item of files) {
+          formData.append("files", item.file);
+        }
+        const uploadRes = await api.uploadCharacterImages(formData);
+        targetCharId = uploadRes.character_id;
       }
-      const uploadRes = await api.uploadCharacterImages(formData);
 
       setSubmitPhase("Starting LoRA training...");
       const startRes = await api.startTraining({
-        character_id: uploadRes.character_id,
+        character_id: targetCharId,
         character_name: cleanName,
         trigger_word: cleanTrigger,
         epochs,
         network_dim: networkDim,
         network_alpha: Math.min(networkAlpha, networkDim),
-        repeats,
+        repeats: targetRepeats,
       });
 
       setTrackedJobId(startRes.job.job_id);
@@ -270,55 +315,117 @@ export function TrainCharacterPage({
               <span className="step">01</span>
               <h3>Dataset & Parameters</h3>
             </div>
-            <span className="subtle">{files.length} / 50 images</span>
-          </div>
-
-          <div
-            className={`dropzone ${dragging ? "dragging" : ""}`}
-            onClick={() => fileInputRef.current?.click()}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragging(false);
-              if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
-            }}
-          >
-            <UploadCloud size={30} color="#b49aff" style={{ margin: "0 auto" }} />
-            <b>Drop reference images here or click to browse</b>
-            <p>PNG, JPG, or WebP · Upload 2–50 images (10–25 varied angles give best likeness).</p>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".png,.jpg,.jpeg,.webp"
-              multiple
-              style={{ display: "none" }}
-              onChange={(e) => {
-                if (e.target.files?.length) addFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-          </div>
-
-          {files.length > 0 && (
-            <div className="thumb-grid">
-              {files.map((item, idx) => (
-                <div key={idx} className="thumb-item">
-                  <img src={item.previewUrl} alt={item.file.name} />
-                  <button
-                    type="button"
-                    className="thumb-remove"
-                    onClick={() => removeFile(idx)}
-                    aria-label="Remove image"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              ))}
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                className={`btn-secondary btn-sm ${sourceMode === "dataset" ? "active" : ""}`}
+                onClick={() => setSourceMode("dataset")}
+              >
+                Existing Dataset ({datasets.length})
+              </button>
+              <button
+                type="button"
+                className={`btn-secondary btn-sm ${sourceMode === "upload" ? "active" : ""}`}
+                onClick={() => setSourceMode("upload")}
+              >
+                Upload New
+              </button>
             </div>
+          </div>
+
+          {sourceMode === "dataset" ? (
+            <div style={{ marginBottom: 14 }}>
+              <label className="field-label">Select Validated Dataset</label>
+              <div className="inline-input-btn">
+                <select
+                  value={selectedDatasetId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedDatasetId(id);
+                    const ds = datasets.find((d) => d.id === id);
+                    if (ds) {
+                      setCharacterName(ds.name);
+                      if (ds.trigger_word) setTriggerWord(ds.trigger_word);
+                      setRepeats(ds.repeats);
+                    }
+                  }}
+                >
+                  <option value="">Choose a dataset...</option>
+                  {datasets.map((ds) => (
+                    <option key={ds.id} value={ds.id}>
+                      {ds.name} ({ds.image_count} imgs · {ds.repeats} rep · {ds.ready ? "Ready" : "Needs captions"})
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="btn-secondary btn-sm" onClick={onOpenDatasets}>
+                  Manage
+                </button>
+              </div>
+              {selectedDatasetId && (() => {
+                const ds = datasets.find((d) => d.id === selectedDatasetId);
+                if (!ds) return null;
+                return (
+                  <div className="prompt-hint" style={{ justifyContent: "space-between", marginTop: 8 }}>
+                    <span>
+                      {ds.image_count} images · {ds.caption_count} captions · {ds.repeats} repeats/image
+                    </span>
+                    <span className={`badge ${ds.ready ? "completed" : "failed"}`}>
+                      {ds.ready ? "Ready" : "Fix in Dataset Manager"}
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <>
+              <div
+                className={`dropzone ${dragging ? "dragging" : ""}`}
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
+                }}
+              >
+                <UploadCloud size={30} color="#b49aff" style={{ margin: "0 auto" }} />
+                <b>Drop reference images here or click to browse</b>
+                <p>PNG, JPG, or WebP · Upload 2–50 images (10–25 varied angles give best likeness).</p>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".png,.jpg,.jpeg,.webp"
+                  multiple
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    if (e.target.files?.length) addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+              </div>
+
+              {files.length > 0 && (
+                <div className="thumb-grid">
+                  {files.map((item, idx) => (
+                    <div key={idx} className="thumb-item">
+                      <img src={item.previewUrl} alt={item.file.name} />
+                      <button
+                        type="button"
+                        className="thumb-remove"
+                        onClick={() => removeFile(idx)}
+                        aria-label="Remove image"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
 
           <div className="controls-row">

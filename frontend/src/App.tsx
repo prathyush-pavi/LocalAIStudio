@@ -8,6 +8,7 @@ import { Sidebar } from "./components/Sidebar";
 import { CharactersPage } from "./pages/CharactersPage";
 import { CivitaiImportPage } from "./pages/CivitaiImportPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { DatasetManagerPage } from "./pages/DatasetManagerPage";
 import { EditPage } from "./pages/EditPage";
 import { GalleryPage } from "./pages/GalleryPage";
 import { GeneratePage } from "./pages/GeneratePage";
@@ -17,6 +18,7 @@ import { TrainCharacterPage } from "./pages/TrainCharacterPage";
 import type {
   Character,
   ComfyStatus,
+  DatasetSummary,
   EditPrefill,
   GalleryItem,
   GenerationPrefill,
@@ -32,14 +34,16 @@ import type {
 
 const PAGE_TITLES: Record<PageId, { eyebrow: string; title: string }> = {
   dashboard: { eyebrow: "Studio Overview", title: "Dashboard" },
-  generate: { eyebrow: "Creative Workspace", title: "Generate" },
-  edit: { eyebrow: "Local Image-to-Image", title: "Edit" },
-  train: { eyebrow: "Custom LoRA Trainer", title: "Train Character" },
+  generate: { eyebrow: "Creative Workspace", title: "Image Generation" },
+  edit: { eyebrow: "Local Image-to-Image", title: "Image Editing" },
+  checkpoints: { eyebrow: "Multi-Checkpoint Engine", title: "Checkpoint Library" },
+  loras: { eyebrow: "Compatibility & Stack", title: "LoRA Library" },
+  datasets: { eyebrow: "Training Data & Captions", title: "Dataset Manager" },
+  train: { eyebrow: "Custom LoRA Trainer", title: "Character Training" },
   characters: { eyebrow: "Saved Models", title: "Characters" },
-  models: { eyebrow: "Multi-Checkpoint Engine", title: "Model Manager" },
-  civitai: { eyebrow: "Model Discovery & Install", title: "Civitai Import" },
+  civitai: { eyebrow: "Civitai · Hugging Face · URL", title: "Model Downloads" },
   gallery: { eyebrow: "Output Archive", title: "Gallery" },
-  settings: { eyebrow: "Configuration & Diagnostics", title: "Settings" },
+  settings: { eyebrow: "Configuration & Diagnostics", title: "Settings & Diagnostics" },
 };
 
 const FALLBACK_SETTINGS: StudioSettings = {
@@ -60,6 +64,7 @@ export default function App() {
   const [workflows, setWorkflows] = useState<string[]>([]);
   const [loras, setLoras] = useState<string[]>([]);
   const [characters, setCharacters] = useState<Character[]>([]);
+  const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [trainingJobs, setTrainingJobs] = useState<TrainingJob[]>([]);
   const [trainingEnv, setTrainingEnv] = useState({
@@ -74,6 +79,8 @@ export default function App() {
   const [loadingData, setLoadingData] = useState(true);
   const [showSetupWizard, setShowSetupWizard] = useState(false);
 
+  const [downloadPrefillUrl, setDownloadPrefillUrl] = useState<string | undefined>(undefined);
+  const [trainDatasetPrefill, setTrainDatasetPrefill] = useState<DatasetSummary | null>(null);
   const [genPrefill, setGenPrefill] = useState<GenerationPrefill | null>(null);
   const [editPrefill, setEditPrefill] = useState<EditPrefill | null>(null);
   const [viewerItem, setViewerItem] = useState<GalleryItem | null>(null);
@@ -124,6 +131,7 @@ export default function App() {
         workflowsRes,
         lorasRes,
         charsRes,
+        dsRes,
         galleryRes,
         jobsRes,
         trainEnvRes,
@@ -137,6 +145,7 @@ export default function App() {
         api.workflows(),
         api.loras(),
         api.characters(),
+        api.datasets(),
         api.gallery(),
         api.trainingJobs(),
         api.trainingStatus(),
@@ -151,6 +160,7 @@ export default function App() {
       setWorkflows(workflowsRes.workflows ?? []);
       setLoras(lorasRes.loras ?? []);
       setCharacters(charsRes.characters ?? []);
+      setDatasets(dsRes.datasets ?? []);
       setGallery(galleryRes.images ?? []);
       setTrainingJobs(jobsRes.jobs ?? []);
       setTrainingEnv(trainEnvRes);
@@ -193,6 +203,16 @@ export default function App() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not switch checkpoint.", "error");
     }
+  }
+
+  function handleOpenDownloads(prefillUrl?: string) {
+    setDownloadPrefillUrl(prefillUrl);
+    setPage("civitai");
+  }
+
+  function handleTrainDataset(ds: DatasetSummary) {
+    setTrainDatasetPrefill(ds);
+    setPage("train");
   }
 
   function handleGenerateWithCharacter(char: Character) {
@@ -293,6 +313,9 @@ export default function App() {
         onNavigate={setPage}
         backendOk={backendOk}
         comfy={comfy}
+        checkpointCount={modelsInfo?.checkpoint_details?.length ?? 0}
+        loraCount={loras.length}
+        datasetCount={datasets.length}
         characterCount={characters.length}
         galleryCount={gallery.length}
         activeDownloads={activeDownloads}
@@ -371,12 +394,51 @@ export default function App() {
             />
           )}
 
+          {page === "checkpoints" && (
+            <ModelsPage
+              view="checkpoints"
+              modelsInfo={modelsInfo}
+              loading={loadingData && !modelsInfo}
+              onRefresh={refreshModels}
+              onUseLora={handleUseLoraFromModels}
+              onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
+              onOpenDownloads={handleOpenDownloads}
+              onToast={showToast}
+            />
+          )}
+
+          {page === "loras" && (
+            <ModelsPage
+              view="loras"
+              modelsInfo={modelsInfo}
+              loading={loadingData && !modelsInfo}
+              onRefresh={refreshModels}
+              onUseLora={handleUseLoraFromModels}
+              onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
+              onOpenDownloads={handleOpenDownloads}
+              onToast={showToast}
+            />
+          )}
+
+          {page === "datasets" && (
+            <DatasetManagerPage
+              datasets={datasets}
+              onRefreshAll={refreshAll}
+              onTrainDataset={handleTrainDataset}
+              onToast={showToast}
+            />
+          )}
+
           {page === "train" && (
             <TrainCharacterPage
               trainingEnv={trainingEnv}
               jobs={trainingJobs}
+              datasets={datasets}
+              initialDataset={trainDatasetPrefill}
+              onClearInitialDataset={() => setTrainDatasetPrefill(null)}
               onRefreshAll={refreshAll}
               onOpenCharacters={() => setPage("characters")}
+              onOpenDatasets={() => setPage("datasets")}
               onToast={showToast}
             />
           )}
@@ -393,19 +455,13 @@ export default function App() {
             />
           )}
 
-          {page === "models" && (
-            <ModelsPage
-              modelsInfo={modelsInfo}
-              loading={loadingData && !modelsInfo}
-              onRefresh={refreshModels}
-              onUseLora={handleUseLoraFromModels}
-              onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
+          {page === "civitai" && (
+            <CivitaiImportPage
+              prefillUrl={downloadPrefillUrl}
+              onClearPrefillUrl={() => setDownloadPrefillUrl(undefined)}
+              onInstalled={refreshAll}
               onToast={showToast}
             />
-          )}
-
-          {page === "civitai" && (
-            <CivitaiImportPage onInstalled={refreshAll} onToast={showToast} />
           )}
 
           {page === "gallery" && (

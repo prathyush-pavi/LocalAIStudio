@@ -2,9 +2,11 @@ export type PageId =
   | "dashboard"
   | "generate"
   | "edit"
+  | "checkpoints"
+  | "loras"
+  | "datasets"
   | "train"
   | "characters"
-  | "models"
   | "civitai"
   | "gallery"
   | "settings";
@@ -313,12 +315,120 @@ export type SettingsResponse = {
   settings: StudioSettings;
   config?: AppConfig;
   civitai_token?: { configured: boolean; hint: string };
+  hf_token?: { configured: boolean; hint: string };
+  disk_free_bytes?: number;
+  disk_total_bytes?: number;
   api_url: string;
   comfyui_url: string;
   loras_dir: string;
   checkpoints_dir?: string;
   gallery_dir: string;
   datasets_dir?: string;
+};
+
+export type CuratedCheckpoint = {
+  id: string;
+  name: string;
+  category: string;
+  family: string;
+  family_label: string;
+  size_hint: string;
+  vram_fit: string;
+  description: string;
+  recommended: {
+    steps: number;
+    cfg: number;
+    sampler_name: string;
+    scheduler: string;
+  };
+  source_type: "civitai" | "huggingface" | string;
+  source_url: string;
+  compatibility_note: string;
+};
+
+export type HFModelFile = {
+  name: string;
+  rfilename: string;
+  size_bytes: number;
+  size_label: string;
+  format: string;
+  is_safetensors: boolean;
+  sha256: string | null;
+  download_url: string;
+  is_target: boolean;
+};
+
+export type HFModelInfo = {
+  source: string;
+  repo_id: string;
+  name: string;
+  revision: string;
+  gated: boolean;
+  private: boolean;
+  install_type: "checkpoint" | "lora" | string;
+  family: string;
+  downloads?: number;
+  likes?: number;
+  tags: string[];
+  files: HFModelFile[];
+};
+
+export type DatasetSummary = {
+  id: string;
+  name: string;
+  trigger_word: string;
+  repeats: number;
+  source: string;
+  source_ref: string | null;
+  thumbnail_url: string | null;
+  image_count: number;
+  caption_count: number;
+  missing_caption_count: number;
+  duplicate_group_count: number;
+  invalid_file_count: number;
+  ready: boolean;
+  warnings: string[];
+  created_at: string | null;
+};
+
+export type DatasetImageInfo = {
+  filename: string;
+  image_url: string;
+  size_bytes: number;
+  sha256_short: string;
+  valid: boolean;
+  has_caption: boolean;
+  caption: string;
+};
+
+export type DatasetDetail = DatasetSummary & {
+  validation: {
+    ready: boolean;
+    subset_dir: string | null;
+    repeats: number;
+    image_count: number;
+    caption_count: number;
+    missing_captions: string[];
+    duplicate_groups: string[][];
+    invalid_files: string[];
+    images: DatasetImageInfo[];
+    warnings: string[];
+  };
+};
+
+export type HFDatasetInfo = {
+  repo_id: string;
+  revision: string;
+  gated: boolean;
+  private: boolean;
+  image_count: number;
+  caption_count: number;
+  has_metadata_jsonl: boolean;
+  parquet_count: number;
+  arrow_count: number;
+  folders: string[];
+  direct_import_supported: boolean;
+  conversion_notice: string | null;
 };
 
 export type HardwareInfo = {

@@ -2,6 +2,7 @@ import {
   Aperture,
   CloudDownload,
   Cpu,
+  FolderArchive,
   GraduationCap,
   Images,
   Layers3,
@@ -19,6 +20,9 @@ type SidebarProps = {
   onNavigate: (page: PageId) => void;
   backendOk: boolean;
   comfy: ComfyStatus;
+  checkpointCount: number;
+  loraCount: number;
+  datasetCount: number;
   characterCount: number;
   galleryCount: number;
   activeDownloads: number;
@@ -31,6 +35,9 @@ export function Sidebar({
   onNavigate,
   backendOk,
   comfy,
+  checkpointCount,
+  loraCount,
+  datasetCount,
   characterCount,
   galleryCount,
   activeDownloads,
@@ -45,11 +52,29 @@ export function Sidebar({
     live?: boolean;
   }[] = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { id: "generate", label: "Generate", icon: Sparkles },
-    { id: "edit", label: "Edit", icon: Wand2 },
+    { id: "generate", label: "Image Generation", icon: Sparkles },
+    { id: "edit", label: "Image Editing", icon: Wand2 },
+    {
+      id: "checkpoints",
+      label: "Checkpoint Library",
+      icon: Cpu,
+      badge: checkpointCount > 0 ? checkpointCount : undefined,
+    },
+    {
+      id: "loras",
+      label: "LoRA Library",
+      icon: Layers3,
+      badge: loraCount > 0 ? loraCount : undefined,
+    },
+    {
+      id: "datasets",
+      label: "Dataset Manager",
+      icon: FolderArchive,
+      badge: datasetCount > 0 ? datasetCount : undefined,
+    },
     {
       id: "train",
-      label: "Train Character",
+      label: "Character Training",
       icon: GraduationCap,
       badge: isTrainingActive ? "LIVE" : undefined,
       live: isTrainingActive,
@@ -60,10 +85,9 @@ export function Sidebar({
       icon: Users,
       badge: characterCount > 0 ? characterCount : undefined,
     },
-    { id: "models", label: "Model Manager", icon: Layers3 },
     {
       id: "civitai",
-      label: "Civitai Import",
+      label: "Model Downloads",
       icon: CloudDownload,
       badge: activeDownloads > 0 ? activeDownloads : undefined,
       live: activeDownloads > 0,
@@ -74,7 +98,7 @@ export function Sidebar({
       icon: Images,
       badge: galleryCount > 0 ? galleryCount : undefined,
     },
-    { id: "settings", label: "Settings", icon: Settings2 },
+    { id: "settings", label: "Settings & Diagnostics", icon: Settings2 },
   ];
 
   return (
@@ -85,7 +109,7 @@ export function Sidebar({
         </div>
         <div>
           <b>LOCALAI</b>
-          <span>STUDIO v0.6</span>
+          <span>STUDIO v0.7</span>
         </div>
       </button>
 
@@ -126,7 +150,7 @@ export function Sidebar({
           <div className="engine-line">
             <Cpu size={11} />
             <span>Mode</span>
-            <b>Local</b>
+            <b>Browser</b>
           </div>
         </div>
         <button className="nav" onClick={onRefresh} title="Refresh status">

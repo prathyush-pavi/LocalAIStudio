@@ -1,24 +1,29 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  CloudDownload,
   Cpu,
+  HardDrive,
   Layers3,
   RefreshCw,
   Sparkles,
   Trash2,
+  UploadCloud,
   UserRound,
 } from "lucide-react";
 import { api, apiUrl, formatBytes } from "../api";
 import { ConfirmModal } from "../components/ConfirmModal";
-import type { ModelDetail, ModelsInfo } from "../types";
+import type { CuratedCheckpoint, ModelDetail, ModelsInfo } from "../types";
 
 type ModelsPageProps = {
+  view: "checkpoints" | "loras";
   modelsInfo: ModelsInfo | null;
   loading: boolean;
   onRefresh: () => void;
   onUseLora: (lora: ModelDetail) => void;
   onSelectActiveCheckpoint: (filename: string) => Promise<void>;
+  onOpenDownloads: (prefillUrl?: string) => void;
   onToast: (msg: string, type?: "success" | "error" | "info") => void;
 };
 
@@ -32,11 +37,13 @@ const FAMILY_OPTIONS = [
 ];
 
 export function ModelsPage({
+  view,
   modelsInfo,
   loading,
   onRefresh,
   onUseLora,
   onSelectActiveCheckpoint,
+  onOpenDownloads,
   onToast,
 }: ModelsPageProps) {
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -44,6 +51,22 @@ export function ModelsPage({
     filename: string;
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [curated, setCurated] = useState<CuratedCheckpoint[]>([]);
+  const [diskFree, setDiskFree] = useState(0);
+  const [diskTotal, setDiskTotal] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    api
+      .curatedCheckpoints()
+      .then((res) => {
+        setCurated(res.checkpoints ?? []);
+        setDiskFree(res.disk_free_bytes ?? 0);
+        setDiskTotal(res.disk_total_bytes ?? 0);
+      })
+      .catch(() => {});
+  }, [view]);
 
   async function handleOverride(model_type: "checkpoint" | "lora", filename: string, family: string) {
     try {
@@ -52,6 +75,23 @@ export function ModelsPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update model family.", "error");
+    }
+  }
+
+  async function handleUploadFile(file: File, modelType: "checkpoint" | "lora") {
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("model_type", modelType);
+      fd.append("overwrite", "false");
+      fd.append("file", file);
+      const res = await api.uploadModel(fd);
+      onToast(`Uploaded ${res.filename} (${formatBytes(res.size_bytes)}) into ${modelType}s.`, "success");
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Upload failed.", "error");
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -71,42 +111,96 @@ export function ModelsPage({
   }
 
   const checkpointDetails: ModelDetail[] = modelsInfo?.checkpoint_details ?? [];
+  const activeCkpt = checkpointDetails.find((c) => c.filename === modelsInfo?.active_checkpoint) ?? checkpointDetails[0] ?? null;
+  const activeFamily = activeCkpt?.family ?? "sd15";
+
+  function loraCompatStatus(lora: ModelDetail): { kind: "completed" | "failed" | "neutral"; text: string } {
+    if (!lora.valid) return { kind: "failed", text: "Invalid file" };
+    if (lora.family === "unknown" || activeFamily === "unknown") return { kind: "neutral", text: "Check family" };
+    if (lora.family === activeFamily) return { kind: "completed", text: `Compatible (${activeCkpt?.family_label})` };
+    const sdxlGroup = new Set(["sdxl", "pony", "illustrious"]);
+    if (sdxlGroup.has(lora.family) && sdxlGroup.has(activeFamily)) {
+      return { kind: "neutral", text: "SDXL cross-family" };
+    }
+    return { kind: "failed", text: `Incompatible w/ ${activeCkpt?.family_label}` };
+  }
 
   return (
     <div>
       <div className="section-header">
         <div>
-          <span className="eyebrow">Multi-Checkpoint & Compatibility Engine</span>
-          <h2>Model Manager</h2>
+          <span className="eyebrow">
+            {view === "checkpoints" ? "Multi-Checkpoint Management" : "LoRA Library & Compatibility"}
+          </span>
+          <h2>{view === "checkpoints" ? "Checkpoint Library" : "LoRA Library"}</h2>
           <p>
-            Inspect checkpoints and LoRAs with real SafeTensors metadata detection, switch active
-            checkpoints without restarting, and override model families when needed.
+            {view === "checkpoints"
+              ? "Switch active checkpoints live without restarting, upload local weights, or install recommended 6 GB VRAM models."
+              : `Installed LoRAs checked automatically against active checkpoint: ${activeCkpt?.filename ?? "none"} (${activeCkpt?.family_label ?? "—"}).`}
           </p>
         </div>
-        <button className="btn-secondary" onClick={onRefresh} disabled={loading}>
-          <RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh inventory
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            className="btn-primary btn-sm"
+            disabled={uploading}
+            onClick={() => uploadInputRef.current?.click()}
+          >
+            <UploadCloud size={14} />
+            {uploading ? "Uploading..." : view === "checkpoints" ? "Upload Checkpoint" : "Upload LoRA"}
+          </button>
+          <input
+            ref={uploadInputRef}
+            type="file"
+            accept=".safetensors,.ckpt,.pt,.pth"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleUploadFile(f, view === "checkpoints" ? "checkpoint" : "lora");
+              e.target.value = "";
+            }}
+          />
+          <button className="btn-secondary btn-sm" onClick={() => onOpenDownloads()}>
+            <CloudDownload size={14} /> Download Model
+          </button>
+          <button className="btn-secondary btn-sm" onClick={onRefresh} disabled={loading}>
+            <RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh
+          </button>
+        </div>
       </div>
+
+      {diskTotal > 0 && (
+        <div className="notice-box" style={{ marginBottom: 18, justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <HardDrive size={15} color="#b49aff" />
+            <span>
+              Storage: <b>{formatBytes(diskFree)} free</b> / {formatBytes(diskTotal)} total
+            </span>
+          </div>
+          <span className="muted" style={{ fontSize: 11 }}>
+            Recommended SD 1.5 fp16 checkpoints are ~2.1 GB each (ideal for RTX 4050 6 GB VRAM)
+          </span>
+        </div>
+      )}
 
       {!modelsInfo ? (
         <div className="empty-state">
           <p>Scanning local models...</p>
         </div>
-      ) : (
+      ) : view === "checkpoints" ? (
         <>
           <section className="panel" style={{ marginBottom: 20 }}>
             <div className="panel-heading">
               <div>
                 <Cpu size={17} color="#b49aff" />
-                <h3>Checkpoints ({checkpointDetails.length})</h3>
+                <h3>Installed Checkpoints ({checkpointDetails.length})</h3>
               </div>
-              <span className="subtle">{modelsInfo.checkpoints_dir || modelsInfo.loras_dir}</span>
+              <span className="subtle">{modelsInfo.checkpoints_dir}</span>
             </div>
 
             {checkpointDetails.length === 0 ? (
               <div className="empty-state" style={{ padding: 24 }}>
                 <h3>No checkpoints found</h3>
-                <p>Import a SafeTensors checkpoint via Civitai Import or place it in ComfyUI's checkpoints folder.</p>
+                <p>Upload a SafeTensors checkpoint or download one from Civitai / Hugging Face.</p>
               </div>
             ) : (
               <div className="card-grid">
@@ -146,26 +240,21 @@ export function ModelsPage({
                             <b>{formatBytes(ckpt.size_bytes)} · {ckpt.format.toUpperCase()}</b>
                           </div>
                           <div className="entity-meta-row">
-                            <span>Confidence</span>
-                            <span>{ckpt.manual_override ? "Manual override" : ckpt.confidence}</span>
+                            <span>Detection</span>
+                            <span>{ckpt.manual_override ? "Manual" : ckpt.confidence}</span>
                           </div>
                           <div className="muted" style={{ fontSize: 10.5, lineHeight: 1.4 }}>
                             {ckpt.evidence}
                           </div>
                         </div>
 
-                        <label className="field-label" style={{ marginTop: 6, marginBottom: 4 }}>
-                          Model Family Override
-                        </label>
                         <select
                           value={ckpt.manual_override ? ckpt.family : "auto"}
                           onChange={(e) => handleOverride("checkpoint", ckpt.filename, e.target.value)}
                           style={{ padding: "7px 9px", fontSize: 11.5 }}
                         >
                           {FAMILY_OPTIONS.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label}
-                            </option>
+                            <option key={opt.id} value={opt.id}>Family: {opt.label}</option>
                           ))}
                         </select>
 
@@ -200,20 +289,72 @@ export function ModelsPage({
           <section className="panel">
             <div className="panel-heading">
               <div>
-                <Layers3 size={17} color="#b49aff" />
-                <h3>Installed LoRAs ({modelsInfo.loras.length})</h3>
+                <Sparkles size={17} color="#b49aff" />
+                <h3>Recommended Checkpoints for RTX 4050 (6 GB VRAM)</h3>
               </div>
-              <span className="subtle">{modelsInfo.samplers.length} samplers · {modelsInfo.schedulers.length} schedulers</span>
+              <span className="subtle">Upgrades over base v1.5</span>
             </div>
+            <div className="card-grid">
+              {curated.map((item) => (
+                <div key={item.id} className="entity-card">
+                  <div className="entity-body">
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "flex-start" }}>
+                      <h4>{item.name}</h4>
+                      <span className="badge neutral">{item.category}</span>
+                    </div>
+                    <p className="muted" style={{ margin: 0, lineHeight: 1.45, fontSize: 12 }}>
+                      {item.description}
+                    </p>
+                    <div className="entity-meta">
+                      <div className="entity-meta-row">
+                        <span>Family / Size</span>
+                        <b>{item.family_label} · {item.size_hint}</b>
+                      </div>
+                      <div className="entity-meta-row">
+                        <span>VRAM</span>
+                        <span>{item.vram_fit}</span>
+                      </div>
+                      <div className="entity-meta-row">
+                        <span>Suggested</span>
+                        <code>{item.recommended.steps} steps · CFG {item.recommended.cfg}</code>
+                      </div>
+                      <small className="muted" style={{ fontSize: 10.5 }}>{item.compatibility_note}</small>
+                    </div>
+                    <div className="entity-actions">
+                      <button
+                        className="btn-primary btn-sm"
+                        style={{ flex: 1 }}
+                        onClick={() => onOpenDownloads(item.source_url)}
+                      >
+                        <CloudDownload size={13} /> Open in Downloader ({item.source_type})
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </>
+      ) : (
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <Layers3 size={17} color="#b49aff" />
+              <h3>Installed LoRAs ({modelsInfo.loras.length})</h3>
+            </div>
+            <span className="subtle">{modelsInfo.loras_dir}</span>
+          </div>
 
-            {modelsInfo.loras.length === 0 ? (
-              <div className="empty-state" style={{ padding: 24 }}>
-                <h3>No LoRA files found</h3>
-                <p>Train a character LoRA or import one from Civitai.</p>
-              </div>
-            ) : (
-              <div className="card-grid">
-                {modelsInfo.loras.map((lora) => (
+          {modelsInfo.loras.length === 0 ? (
+            <div className="empty-state" style={{ padding: 24 }}>
+              <h3>No LoRA files found</h3>
+              <p>Train a character LoRA, upload a .safetensors file, or download one from Civitai / Hugging Face.</p>
+            </div>
+          ) : (
+            <div className="card-grid">
+              {modelsInfo.loras.map((lora) => {
+                const compat = loraCompatStatus(lora);
+                return (
                   <div key={lora.filename} className="entity-card">
                     <div className="entity-thumb">
                       {lora.thumbnail_url ? (
@@ -221,8 +362,8 @@ export function ModelsPage({
                       ) : (
                         <UserRound size={36} />
                       )}
-                      <span className={`badge badge-overlay ${lora.valid ? "completed" : "failed"}`}>
-                        {lora.family_label}
+                      <span className={`badge badge-overlay ${compat.kind}`}>
+                        {compat.text}
                       </span>
                     </div>
                     <div className="entity-body">
@@ -238,8 +379,8 @@ export function ModelsPage({
                           <code title={lora.filename}>{lora.filename}</code>
                         </div>
                         <div className="entity-meta-row">
-                          <span>Size</span>
-                          <b>{formatBytes(lora.size_bytes)}</b>
+                          <span>Architecture / Size</span>
+                          <b>{lora.family_label} · {formatBytes(lora.size_bytes)}</b>
                         </div>
                         {lora.network_dim && (
                           <div className="entity-meta-row">
@@ -258,9 +399,7 @@ export function ModelsPage({
                         style={{ padding: "6px 8px", fontSize: 11 }}
                       >
                         {FAMILY_OPTIONS.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            Family: {opt.label}
-                          </option>
+                          <option key={opt.id} value={opt.id}>Family: {opt.label}</option>
                         ))}
                       </select>
 
@@ -268,6 +407,7 @@ export function ModelsPage({
                         <button
                           className="btn-primary btn-sm"
                           style={{ flex: 1 }}
+                          disabled={compat.kind === "failed"}
                           onClick={() => onUseLora(lora)}
                         >
                           <Sparkles size={13} /> Use in Generate
@@ -284,11 +424,11 @@ export function ModelsPage({
                       </div>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </>
+                );
+              })}
+            </div>
+          )}
+        </section>
       )}
 
       {deleteTarget && (

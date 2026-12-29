@@ -11,7 +11,7 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
-import { API_BASE, api } from "../api";
+import { API_BASE, api, formatBytes } from "../api";
 import type { AppConfig, ServiceState, SettingsResponse, StudioSettings } from "../types";
 
 type SettingsPageProps = {
@@ -38,6 +38,10 @@ export function SettingsPage({
   const [tokenStatus, setTokenStatus] = useState(
     settingsInfo?.civitai_token ?? { configured: false, hint: "" }
   );
+  const [hfTokenInput, setHfTokenInput] = useState("");
+  const [hfTokenStatus, setHfTokenStatus] = useState(
+    settingsInfo?.hf_token ?? { configured: false, hint: "" }
+  );
   const [saving, setSaving] = useState(false);
   const [savingCfg, setSavingCfg] = useState(false);
   const [diagLog, setDiagLog] = useState("");
@@ -45,9 +49,14 @@ export function SettingsPage({
 
   async function refreshServices() {
     try {
-      const [svc, tok] = await Promise.all([api.servicesStatus(), api.civitaiTokenStatus()]);
+      const [svc, tok, hfTok] = await Promise.all([
+        api.servicesStatus(),
+        api.civitaiTokenStatus(),
+        api.hfTokenStatus(),
+      ]);
       setComfyService(svc.comfyui);
       setTokenStatus(tok);
+      setHfTokenStatus(hfTok);
     } catch {
       // ignore
     }
@@ -57,6 +66,7 @@ export function SettingsPage({
     if (settingsInfo?.settings) setDraft(settingsInfo.settings);
     if (settingsInfo?.config) setCfgDraft(settingsInfo.config);
     if (settingsInfo?.civitai_token) setTokenStatus(settingsInfo.civitai_token);
+    if (settingsInfo?.hf_token) setHfTokenStatus(settingsInfo.hf_token);
   }, [settingsInfo]);
 
   useEffect(() => {
@@ -108,6 +118,17 @@ export function SettingsPage({
       onToast(res.configured ? "Civitai API token saved locally." : "Civitai token cleared.", "success");
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to save token.", "error");
+    }
+  }
+
+  async function handleSaveHfToken() {
+    try {
+      const res = await api.hfSaveToken(hfTokenInput);
+      setHfTokenStatus(res);
+      setHfTokenInput("");
+      onToast(res.configured ? "Hugging Face token saved locally." : "Hugging Face token cleared.", "success");
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to save HF token.", "error");
     }
   }
 
@@ -240,15 +261,21 @@ export function SettingsPage({
             <div className="panel-heading">
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <KeyRound size={16} color="#b49aff" />
-                <h3>Civitai API Token</h3>
+                <h3>API Tokens (Local Only)</h3>
               </div>
-              <span className={`badge ${tokenStatus.configured ? "completed" : "neutral"}`}>
-                {tokenStatus.configured ? `Saved ${tokenStatus.hint}` : "Not set"}
-              </span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <span className={`badge ${tokenStatus.configured ? "completed" : "neutral"}`}>
+                  Civitai: {tokenStatus.configured ? tokenStatus.hint : "None"}
+                </span>
+                <span className={`badge ${hfTokenStatus.configured ? "completed" : "neutral"}`}>
+                  HF: {hfTokenStatus.configured ? hfTokenStatus.hint : "None"}
+                </span>
+              </div>
             </div>
             <p className="muted" style={{ margin: "0 0 10px" }}>
-              Stored locally in a gitignored secrets file. Never logged or exposed to the frontend.
+              Stored securely in gitignored <code>backend/secrets.json</code>. Never logged or exposed to the frontend.
             </p>
+            <label className="field-label" style={{ marginTop: 4 }}>Civitai API Token</label>
             <div className="inline-input-btn">
               <input
                 type="password"
@@ -261,6 +288,25 @@ export function SettingsPage({
                 <ShieldCheck size={14} /> Save
               </button>
             </div>
+            <label className="field-label" style={{ marginTop: 12 }}>Hugging Face Access Token (for gated/private models & datasets)</label>
+            <div className="inline-input-btn">
+              <input
+                type="password"
+                value={hfTokenInput}
+                onChange={(e) => setHfTokenInput(e.target.value)}
+                placeholder="Paste hf_... access token..."
+                style={{ width: "100%", background: "#0e0d15", border: "1px solid #353243", borderRadius: 8, color: "#e9e6f1", padding: "10px 12px" }}
+              />
+              <button className="btn-primary btn-sm" onClick={handleSaveHfToken}>
+                <ShieldCheck size={14} /> Save
+              </button>
+            </div>
+            {settingsInfo?.disk_total_bytes ? (
+              <div className="connection-row" style={{ marginTop: 12 }}>
+                <span>Models Disk Space</span>
+                <b>{formatBytes(settingsInfo.disk_free_bytes ?? 0)} free / {formatBytes(settingsInfo.disk_total_bytes)}</b>
+              </div>
+            ) : null}
           </section>
         </div>
       </div>

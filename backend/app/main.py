@@ -27,12 +27,33 @@ from .config import (
     get_civitai_token_status,
     get_datasets_dir,
     get_gallery_dir,
+    get_hf_token_status,
     get_loras_dir,
     save_app_config,
     set_civitai_token,
+    set_hf_token,
     settings,
 )
+from .datasets import (
+    auto_caption_missing,
+    create_dataset_record,
+    delete_dataset as db_delete_dataset,
+    get_dataset_detail,
+    get_dataset_image_path,
+    import_zip_dataset,
+    init_datasets_table,
+    list_datasets as db_list_datasets,
+    sync_existing_datasets,
+    update_dataset_caption,
+    validate_dataset_dir,
+)
+from .huggingface import (
+    fetch_hf_dataset_info,
+    fetch_hf_model,
+    import_hf_dataset_subset,
+)
 from .models_engine import (
+    CURATED_CHECKPOINTS,
     FAMILY_LABELS,
     GENERATION_PRESETS,
     SUPPORTED_FAMILIES,
@@ -40,6 +61,7 @@ from .models_engine import (
     build_generation_workflow,
     check_compatibility,
     inspect_model_file,
+    read_safetensors_header,
 )
 from .services import (
     get_hardware_info,
@@ -77,16 +99,18 @@ from .training import training_manager
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    init_datasets_table()
     loras_dir = get_loras_dir()
     sync_existing_loras_and_jobs(loras_dir)
-    get_logger().info("LocalAI Studio API started (version 0.6.0)")
+    sync_existing_datasets()
+    get_logger().info("LocalAI Studio API started (version 0.7.0)")
     yield
     # Safe shutdown: stop only ComfyUI processes we started directly
     if service_manager.get_comfy_status().get("managed"):
         service_manager.stop_comfyui()
 
 
-app = FastAPI(title="LocalAI Studio API", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="LocalAI Studio API", version="0.7.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -202,14 +226,48 @@ class CivitaiDownloadRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
     install_type: str = Field(pattern="^(checkpoint|lora)$")
     expected_sha256: str | None = None
+    expected_size_bytes: int = 0
     model_name: str = ""
     version_name: str = ""
     family: str = "unknown"
     trained_words: list[str] = Field(default_factory=list)
+    source: str = "civitai"
+    overwrite: bool = False
 
 
 class CivitaiTokenRequest(BaseModel):
     token: str = Field(default="", max_length=500)
+
+
+class HFModelFetchRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=1000)
+
+
+class HFDatasetImportRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=1000)
+    dataset_name: str = Field(min_length=1, max_length=100)
+    trigger_word: str = Field(default="", max_length=100)
+    repeats: int = Field(default=10, ge=1, le=100)
+    max_images: int = Field(default=30, ge=2, le=100)
+    subfolder: str = Field(default="", max_length=300)
+
+
+class DirectDownloadRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+    filename: str = Field(min_length=1, max_length=255)
+    install_type: str = Field(pattern="^(checkpoint|lora)$")
+    family: str = "unknown"
+    model_name: str = ""
+    overwrite: bool = False
+
+
+class DatasetCaptionUpdateRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    caption: str = Field(default="", max_length=2000)
+
+
+class DatasetAutoCaptionRequest(BaseModel):
+    trigger_word: str | None = Field(default=None, max_length=100)
 
 
 class AppConfigUpdateRequest(BaseModel):
@@ -406,7 +464,7 @@ async def health():
     return {
         "status": "ok",
         "service": "localai-studio",
-        "version": "0.6.0",
+        "version": "0.7.0",
     }
 
 
@@ -517,6 +575,11 @@ async def delete_model_file(model_type: str, filename: str):
         raise HTTPException(status_code=404, detail=f"{model_type.title()} '{fname}' not found.")
     target.unlink()
     db_set_model_override(model_type, fname, None)
+    if model_type == "lora":
+        # Remove only auto-registered lora_* entries, never user-trained characters
+        ch = get_character_by_lora(fname)
+        if ch and str(ch["id"]).startswith("lora_"):
+            db_delete_character(ch["id"], directory, delete_lora_file=False)
     if model_type == "checkpoint" and get_app_config().get("active_checkpoint") == fname:
         save_app_config({"active_checkpoint": ""})
     get_logger().info("Deleted %s file: %s", model_type, fname)
@@ -1011,17 +1074,286 @@ async def civitai_download(request: CivitaiDownloadRequest):
             filename=request.filename,
             install_type=request.install_type,
             expected_sha256=request.expected_sha256,
+            expected_size_bytes=request.expected_size_bytes,
             model_name=request.model_name,
             version_name=request.version_name,
             family=request.family,
             trained_words=request.trained_words,
+            source=request.source,
+            overwrite=request.overwrite,
             on_complete=_on_civitai_download_complete,
         )
         return {"started": True, "download": dl}
-    except ValueError as exc:
+    except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not start download: {exc}")
+
+
+# ---------------------------------------------------------
+# CURATED MODELS, MANUAL UPLOAD, HUGGING FACE & DIRECT URL
+# ---------------------------------------------------------
+
+@app.get("/api/models/curated")
+async def list_curated_checkpoints():
+    ckpts_dir = get_checkpoints_dir()
+    usage = shutil.disk_usage(str(ckpts_dir))
+    return {
+        "checkpoints": CURATED_CHECKPOINTS,
+        "disk_free_bytes": usage.free,
+        "disk_total_bytes": usage.total,
+    }
+
+
+@app.post("/api/models/upload")
+async def upload_model_file(
+    model_type: str = Form(..., pattern="^(checkpoint|lora)$"),
+    overwrite: bool = Form(default=False),
+    file: UploadFile = File(...),
+):
+    """Stream-upload a checkpoint or LoRA weight file to disk (avoids loading GBs into RAM)."""
+    original_name = file.filename or ""
+    fname = _validate_safe_model_filename(original_name)
+    target_dir = get_checkpoints_dir() if model_type == "checkpoint" else get_loras_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    destination = (target_dir / fname).resolve()
+    if destination.parent != target_dir.resolve():
+        raise HTTPException(status_code=400, detail="Invalid upload destination.")
+
+    if destination.is_file() and not overwrite:
+        raise HTTPException(
+            status_code=409,
+            detail=f"'{fname}' already exists in {model_type}s. Enable overwrite to replace it.",
+        )
+
+    free_bytes = shutil.disk_usage(str(target_dir)).free
+    if free_bytes < 512 * 1024 * 1024:
+        raise HTTPException(
+            status_code=507,
+            detail=f"Insufficient disk space ({free_bytes / (1024**3):.1f} GB free).",
+        )
+
+    part_path = destination.with_suffix(destination.suffix + ".part")
+    bytes_written = 0
+    chunk_size = 4 * 1024 * 1024
+
+    try:
+        with open(part_path, "wb") as out:
+            while True:
+                chunk = await file.read(chunk_size)
+                if not chunk:
+                    break
+                out.write(chunk)
+                bytes_written += len(chunk)
+
+        if bytes_written < 1024:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty or too small.")
+
+        if destination.suffix.lower() == ".safetensors":
+            _, _, st_err = read_safetensors_header(part_path)
+            if st_err:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid SafeTensors file: {st_err}",
+                )
+
+        if destination.exists():
+            destination.unlink()
+        part_path.replace(destination)
+
+        info = inspect_model_file(destination, model_type)
+        if model_type == "lora":
+            sync_existing_loras_and_jobs(get_loras_dir())
+        get_logger().info("Uploaded %s: %s (%d bytes)", model_type, fname, bytes_written)
+        return {
+            "uploaded": True,
+            "model_type": model_type,
+            "filename": fname,
+            "size_bytes": bytes_written,
+            "model": info,
+        }
+    except HTTPException:
+        if part_path.exists():
+            part_path.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        if part_path.exists():
+            part_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=f"Model upload failed: {exc}")
+
+
+@app.post("/api/huggingface/model/fetch")
+async def hf_fetch_model(request: HFModelFetchRequest):
+    try:
+        return await fetch_hf_model(request.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not fetch Hugging Face model: {exc}")
+
+
+@app.post("/api/downloads/direct")
+async def direct_model_download(request: DirectDownloadRequest):
+    parsed_url = request.url.strip()
+    if not parsed_url.lower().startswith(("https://", "http://")):
+        raise HTTPException(status_code=400, detail="Only http:// and https:// URLs are supported.")
+    source = "huggingface" if "huggingface.co" in parsed_url.lower() else (
+        "civitai" if "civitai.com" in parsed_url.lower() else "direct"
+    )
+    try:
+        dl = download_manager.start_download(
+            download_url=parsed_url,
+            filename=request.filename,
+            install_type=request.install_type,
+            model_name=request.model_name or request.filename,
+            family=request.family,
+            source=source,
+            overwrite=request.overwrite,
+            on_complete=_on_civitai_download_complete,
+        )
+        return {"started": True, "download": dl}
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not start download: {exc}")
+
+
+@app.get("/api/huggingface/token-status")
+async def hf_token_status():
+    return get_hf_token_status()
+
+
+@app.put("/api/huggingface/token")
+async def hf_save_token(request: CivitaiTokenRequest):
+    return set_hf_token(request.token)
+
+
+# ---------------------------------------------------------
+# DATASET MANAGER (MULTI-IMAGE, ZIP, HUGGING FACE, VALIDATION)
+# ---------------------------------------------------------
+
+@app.get("/api/datasets")
+async def api_list_datasets():
+    return {"datasets": db_list_datasets()}
+
+
+@app.get("/api/datasets/{dataset_id}")
+async def api_get_dataset(dataset_id: str):
+    detail = get_dataset_detail(dataset_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Dataset not found.")
+    return detail
+
+
+@app.get("/api/datasets/{dataset_id}/file/{filename}")
+async def api_serve_dataset_image(dataset_id: str, filename: str):
+    img_path = get_dataset_image_path(dataset_id, filename)
+    if img_path is None:
+        raise HTTPException(status_code=404, detail="Dataset image not found.")
+    media_type = mimetypes.guess_type(img_path.name)[0] or "image/jpeg"
+    return Response(
+        content=img_path.read_bytes(),
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.post("/api/datasets/upload-zip")
+async def api_upload_dataset_zip(
+    name: str = Form(..., min_length=1, max_length=100),
+    trigger_word: str = Form(default="", max_length=100),
+    repeats: int = Form(default=10, ge=1, le=100),
+    file: UploadFile = File(...),
+):
+    fname = file.filename or ""
+    if not fname.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Please upload a .zip archive.")
+    try:
+        zip_bytes = await file.read(500 * 1024 * 1024 + 1)
+        return import_zip_dataset(
+            zip_bytes=zip_bytes,
+            name=name,
+            trigger_word=trigger_word,
+            repeats=repeats,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"ZIP dataset import failed: {exc}")
+
+
+@app.post("/api/datasets/hf/inspect")
+async def api_hf_dataset_inspect(request: HFModelFetchRequest):
+    try:
+        return await fetch_hf_dataset_info(request.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not inspect Hugging Face dataset: {exc}")
+
+
+@app.post("/api/datasets/hf/import")
+async def api_hf_dataset_import(request: HFDatasetImportRequest):
+    try:
+        return await import_hf_dataset_subset(
+            url_or_repo=request.url,
+            dataset_name=request.dataset_name,
+            trigger_word=request.trigger_word,
+            repeats=request.repeats,
+            max_images=request.max_images,
+            subfolder=request.subfolder,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Hugging Face dataset import failed: {exc}")
+
+
+@app.put("/api/datasets/{dataset_id}/caption")
+async def api_update_dataset_caption(dataset_id: str, request: DatasetCaptionUpdateRequest):
+    try:
+        return update_dataset_caption(dataset_id, request.filename, request.caption)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/datasets/{dataset_id}/auto-caption")
+async def api_auto_caption_dataset(dataset_id: str, request: DatasetAutoCaptionRequest):
+    try:
+        return auto_caption_missing(dataset_id, request.trigger_word)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/datasets/{dataset_id}")
+async def api_delete_dataset(dataset_id: str):
+    # Guard against deleting a dataset actively being trained
+    for job in training_manager.list_jobs():
+        if job.get("status") == "running" and job.get("character_id") == dataset_id:
+            raise HTTPException(status_code=409, detail="Cannot delete a dataset while training is running.")
+    try:
+        deleted = db_delete_dataset(dataset_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Dataset not found.")
+        return {"deleted": True, "id": dataset_id}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/civitai/downloads")
@@ -1204,6 +1536,16 @@ async def upload_character_images(
             "repeats": repeats,
             "image_count": len(saved_files),
         })
+        create_dataset_record(
+            dataset_id=character_id,
+            name=character_name,
+            trigger_word=trigger_word,
+            repeats=repeats,
+            source="upload",
+            source_ref=None,
+            thumbnail_path=first_image_path,
+            validation=validate_dataset_dir(character_dir, repeats=repeats),
+        )
 
         return {
             "success": True,
@@ -1321,7 +1663,7 @@ async def restart_comfyui_service():
 @app.get("/api/diagnostics")
 async def diagnostics():
     return {
-        "version": "0.6.0",
+        "version": "0.7.0",
         "hardware": get_hardware_info(),
         "services": {
             "backend": "ready",
@@ -1330,6 +1672,7 @@ async def diagnostics():
         "config": get_app_config(),
         "logs": read_diagnostic_logs(12000),
         "civitai_token": get_civitai_token_status(),
+        "hf_token": get_hf_token_status(),
     }
 
 
@@ -1351,10 +1694,15 @@ async def export_diagnostics_logs():
 @app.get("/api/settings")
 async def get_studio_settings():
     cfg = get_app_config()
+    ckpts_dir = get_checkpoints_dir()
+    usage = shutil.disk_usage(str(ckpts_dir))
     return {
         "settings": db_get_settings(),
         "config": cfg,
         "civitai_token": get_civitai_token_status(),
+        "hf_token": get_hf_token_status(),
+        "disk_free_bytes": usage.free,
+        "disk_total_bytes": usage.total,
         "api_url": f"http://{settings.app_host}:{settings.app_port}",
         "comfyui_url": cfg["comfyui_url"],
         "loras_dir": cfg["loras_dir"],

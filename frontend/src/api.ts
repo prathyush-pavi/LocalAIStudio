@@ -5,8 +5,13 @@ import type {
   CivitaiModel,
   ComfyStatus,
   CompatibilityResult,
+  CuratedCheckpoint,
+  DatasetDetail,
+  DatasetSummary,
   GalleryItem,
   GenerationPreset,
+  HFDatasetInfo,
+  HFModelInfo,
   LoraOption,
   LoraPreset,
   ModelDetail,
@@ -201,15 +206,118 @@ export const api = {
     filename: string;
     install_type: "checkpoint" | "lora";
     expected_sha256?: string | null;
+    expected_size_bytes?: number;
     model_name: string;
     version_name: string;
     family: string;
     trained_words: string[];
+    source?: string;
+    overwrite?: boolean;
   }) =>
     requestJson<{ started: boolean; download: CivitaiDownload }>("/api/civitai/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    }),
+  curatedCheckpoints: () =>
+    requestJson<{
+      checkpoints: CuratedCheckpoint[];
+      disk_free_bytes: number;
+      disk_total_bytes: number;
+    }>("/api/models/curated"),
+  uploadModel: (formData: FormData) =>
+    requestJson<{
+      uploaded: boolean;
+      model_type: string;
+      filename: string;
+      size_bytes: number;
+      model: ModelDetail;
+    }>("/api/models/upload", {
+      method: "POST",
+      body: formData,
+    }),
+  hfFetchModel: (url: string) =>
+    requestJson<HFModelInfo>("/api/huggingface/model/fetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    }),
+  directDownload: (payload: {
+    url: string;
+    filename: string;
+    install_type: "checkpoint" | "lora";
+    family?: string;
+    model_name?: string;
+    overwrite?: boolean;
+  }) =>
+    requestJson<{ started: boolean; download: CivitaiDownload }>("/api/downloads/direct", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  hfTokenStatus: () => requestJson<{ configured: boolean; hint: string }>("/api/huggingface/token-status"),
+  hfSaveToken: (token: string) =>
+    requestJson<{ configured: boolean; hint: string }>("/api/huggingface/token", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    }),
+
+  // Datasets
+  datasets: () => requestJson<{ datasets: DatasetSummary[] }>("/api/datasets"),
+  datasetDetail: (id: string) =>
+    requestJson<DatasetDetail>(`/api/datasets/${encodeURIComponent(id)}`),
+  uploadDatasetZip: (formData: FormData) =>
+    requestJson<{
+      dataset: DatasetSummary;
+      captions_preserved: number;
+      skipped_files: string[];
+    }>("/api/datasets/upload-zip", {
+      method: "POST",
+      body: formData,
+    }),
+  hfInspectDataset: (url: string) =>
+    requestJson<HFDatasetInfo>("/api/datasets/hf/inspect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    }),
+  hfImportDataset: (payload: {
+    url: string;
+    dataset_name: string;
+    trigger_word: string;
+    repeats: number;
+    max_images: number;
+    subfolder?: string;
+  }) =>
+    requestJson<{
+      dataset: DatasetSummary;
+      captions_imported: number;
+      skipped_duplicates: number;
+      total_available_in_repo: number;
+    }>("/api/datasets/hf/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  updateDatasetCaption: (datasetId: string, filename: string, caption: string) =>
+    requestJson<DatasetDetail>(`/api/datasets/${encodeURIComponent(datasetId)}/caption`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename, caption }),
+    }),
+  autoCaptionDataset: (datasetId: string, trigger_word?: string) =>
+    requestJson<{ filled: number; dataset: DatasetDetail }>(
+      `/api/datasets/${encodeURIComponent(datasetId)}/auto-caption`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trigger_word: trigger_word || null }),
+      }
+    ),
+  deleteDataset: (datasetId: string) =>
+    requestJson<{ deleted: boolean }>(`/api/datasets/${encodeURIComponent(datasetId)}`, {
+      method: "DELETE",
     }),
   civitaiDownloads: () => requestJson<{ downloads: CivitaiDownload[] }>("/api/civitai/downloads"),
   civitaiCancelDownload: (id: string) =>
