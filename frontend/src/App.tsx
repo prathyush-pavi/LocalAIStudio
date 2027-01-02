@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Cpu, Info } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Cpu,
+  Info,
+  Menu,
+  Moon,
+  RefreshCw,
+  Sparkles,
+  Sun,
+} from "lucide-react";
 import { api, buildLoraOptions } from "./api";
 import { ConfirmModal } from "./components/ConfirmModal";
 import { ImageLightbox } from "./components/ImageLightbox";
@@ -15,6 +25,7 @@ import { GeneratePage } from "./pages/GeneratePage";
 import { ModelsPage } from "./pages/ModelsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TrainCharacterPage } from "./pages/TrainCharacterPage";
+import { useSidebarExpanded, useTheme } from "./preferences";
 import type {
   Character,
   ComfyStatus,
@@ -34,16 +45,16 @@ import type {
 
 const PAGE_TITLES: Record<PageId, { eyebrow: string; title: string }> = {
   dashboard: { eyebrow: "Studio Overview", title: "Dashboard" },
-  generate: { eyebrow: "Creative Workspace", title: "Image Generation" },
-  edit: { eyebrow: "Local Image-to-Image", title: "Image Editing" },
-  checkpoints: { eyebrow: "Multi-Checkpoint Engine", title: "Checkpoint Library" },
-  loras: { eyebrow: "Compatibility & Stack", title: "LoRA Library" },
+  generate: { eyebrow: "Creative Workspace", title: "Generate" },
+  edit: { eyebrow: "Image-to-Image Studio", title: "Image Editor" },
+  checkpoints: { eyebrow: "Base Models", title: "Checkpoint Library" },
+  loras: { eyebrow: "Adapters & Styles", title: "LoRA Library" },
   datasets: { eyebrow: "Training Data & Captions", title: "Dataset Manager" },
-  train: { eyebrow: "Custom LoRA Trainer", title: "Character Training" },
-  characters: { eyebrow: "Saved Models", title: "Characters" },
+  train: { eyebrow: "Kohya LoRA Trainer", title: "Character Training" },
+  characters: { eyebrow: "Saved Identities", title: "Characters" },
   civitai: { eyebrow: "Civitai · Hugging Face · URL", title: "Model Downloads" },
-  gallery: { eyebrow: "Output Archive", title: "Gallery" },
-  settings: { eyebrow: "Configuration & Diagnostics", title: "Settings & Diagnostics" },
+  gallery: { eyebrow: "Creative Portfolio", title: "Gallery" },
+  settings: { eyebrow: "System & Preferences", title: "Settings & Diagnostics" },
 };
 
 const FALLBACK_SETTINGS: StudioSettings = {
@@ -59,6 +70,10 @@ const FALLBACK_SETTINGS: StudioSettings = {
 
 export default function App() {
   const [page, setPage] = useState<PageId>("dashboard");
+  const [theme, toggleTheme] = useTheme();
+  const [sidebarExpanded, toggleSidebarExpanded] = useSidebarExpanded();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
   const [backendOk, setBackendOk] = useState(false);
   const [comfy, setComfy] = useState<ComfyStatus>({ connected: false });
   const [workflows, setWorkflows] = useState<string[]>([]);
@@ -307,231 +322,293 @@ export default function App() {
   const header = PAGE_TITLES[page];
 
   return (
-    <div className="app-shell">
-      <Sidebar
-        page={page}
-        onNavigate={setPage}
-        backendOk={backendOk}
-        comfy={comfy}
-        checkpointCount={modelsInfo?.checkpoint_details?.length ?? 0}
-        loraCount={loras.length}
-        datasetCount={datasets.length}
-        characterCount={characters.length}
-        galleryCount={gallery.length}
-        activeDownloads={activeDownloads}
-        isTrainingActive={isTrainingActive}
-        onRefresh={refreshAll}
-      />
+    <>
+      <div className="ambient-bg" aria-hidden="true">
+        <div className="ambient-orb orb-1" />
+        <div className="ambient-orb orb-2" />
+        <div className="ambient-orb orb-3" />
+      </div>
 
-      <main className="main">
-        <header className="topbar">
-          <div>
-            <span className="eyebrow">{header.eyebrow}</span>
-            <h1>{header.title}</h1>
+      <div className="app-shell">
+        <Sidebar
+          page={page}
+          expanded={sidebarExpanded}
+          mobileOpen={mobileNavOpen}
+          onToggleExpand={toggleSidebarExpanded}
+          onCloseMobile={() => setMobileNavOpen(false)}
+          onNavigate={setPage}
+          backendOk={backendOk}
+          comfy={comfy}
+          checkpointCount={modelsInfo?.checkpoint_details?.length ?? 0}
+          loraCount={loras.length}
+          datasetCount={datasets.length}
+          characterCount={characters.length}
+          galleryCount={gallery.length}
+          activeDownloads={activeDownloads}
+          isTrainingActive={isTrainingActive}
+          onRefresh={refreshAll}
+        />
+
+        <main className="main">
+          <header className="topbar">
+            <div className="topbar-left">
+              <button
+                className="icon-btn mobile-menu-btn"
+                onClick={() => setMobileNavOpen((o) => !o)}
+                aria-label="Toggle navigation"
+              >
+                <Menu size={17} />
+              </button>
+              <div>
+                <span className="eyebrow">{header.eyebrow}</span>
+                <h1>{header.title}</h1>
+              </div>
+            </div>
+
+            <div className="topbar-actions">
+              {page !== "generate" && (
+                <button
+                  className="btn-primary btn-sm"
+                  onClick={() => setPage("generate")}
+                >
+                  <Sparkles size={14} /> Create Image
+                </button>
+              )}
+
+              <div
+                className="top-status"
+                title={
+                  comfy.connected
+                    ? "Backend & ComfyUI connected"
+                    : "ComfyUI offline"
+                }
+              >
+                <Cpu size={14} />
+                <span>
+                  {modelsInfo?.active_checkpoint
+                    ? modelsInfo.active_checkpoint.replace(/\.safetensors$/i, "")
+                    : comfy.connected
+                    ? "Engine Ready"
+                    : "Engine Offline"}
+                </span>
+                <span className={`dot ${backendOk && comfy.connected ? "good" : "bad"}`} />
+              </div>
+
+              <button
+                className="icon-btn"
+                onClick={refreshAll}
+                title="Refresh status"
+                aria-label="Refresh status"
+              >
+                <RefreshCw size={15} />
+              </button>
+
+              <button
+                className="icon-btn"
+                onClick={toggleTheme}
+                title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+                aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              >
+                {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+              </button>
+            </div>
+          </header>
+
+          <div className="content" key={page}>
+            {page === "dashboard" && (
+              <DashboardPage
+                backendOk={backendOk}
+                comfy={comfy}
+                characters={characters}
+                modelsInfo={modelsInfo}
+                gallery={gallery}
+                trainingJobs={trainingJobs}
+                onNavigate={setPage}
+                onGenerateWithCharacter={handleGenerateWithCharacter}
+                onSelectCheckpoint={handleSelectActiveCheckpoint}
+                onUseLora={handleUseLoraFromModels}
+                onOpenGalleryItem={setViewerItem}
+              />
+            )}
+
+            {page === "generate" && (
+              <GeneratePage
+                comfy={comfy}
+                workflows={workflows}
+                modelsInfo={modelsInfo}
+                loraOptions={loraOptions}
+                loraPresets={loraPresets}
+                generationPresets={generationPresets}
+                settings={activeSettings}
+                prefill={genPrefill}
+                onClearPrefill={() => setGenPrefill(null)}
+                onGalleryUpdated={() => refreshAll()}
+                onLoraPresetsChanged={refreshLoraPresets}
+                onOpenViewer={setViewerItem}
+                onEditImage={handleEditGalleryItem}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "edit" && (
+              <EditPage
+                comfy={comfy}
+                workflows={workflows}
+                modelsInfo={modelsInfo}
+                loraOptions={loraOptions}
+                loraPresets={loraPresets}
+                gallery={gallery}
+                settings={activeSettings}
+                prefill={editPrefill}
+                onClearPrefill={() => setEditPrefill(null)}
+                onGalleryUpdated={() => refreshAll()}
+                onLoraPresetsChanged={refreshLoraPresets}
+                onOpenViewer={setViewerItem}
+                onGoGallery={() => setPage("gallery")}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "checkpoints" && (
+              <ModelsPage
+                view="checkpoints"
+                modelsInfo={modelsInfo}
+                loading={loadingData && !modelsInfo}
+                onRefresh={refreshModels}
+                onUseLora={handleUseLoraFromModels}
+                onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
+                onOpenDownloads={handleOpenDownloads}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "loras" && (
+              <ModelsPage
+                view="loras"
+                modelsInfo={modelsInfo}
+                loading={loadingData && !modelsInfo}
+                onRefresh={refreshModels}
+                onUseLora={handleUseLoraFromModels}
+                onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
+                onOpenDownloads={handleOpenDownloads}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "datasets" && (
+              <DatasetManagerPage
+                datasets={datasets}
+                onRefreshAll={refreshAll}
+                onTrainDataset={handleTrainDataset}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "train" && (
+              <TrainCharacterPage
+                trainingEnv={trainingEnv}
+                jobs={trainingJobs}
+                datasets={datasets}
+                initialDataset={trainDatasetPrefill}
+                onClearInitialDataset={() => setTrainDatasetPrefill(null)}
+                onRefreshAll={refreshAll}
+                onOpenCharacters={() => setPage("characters")}
+                onOpenDatasets={() => setPage("datasets")}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "characters" && (
+              <CharactersPage
+                characters={characters}
+                loading={loadingData}
+                onGenerateWithCharacter={handleGenerateWithCharacter}
+                onEditWithCharacter={handleEditWithCharacter}
+                onGoTrain={() => setPage("train")}
+                onRefreshAll={refreshAll}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "civitai" && (
+              <CivitaiImportPage
+                prefillUrl={downloadPrefillUrl}
+                onClearPrefillUrl={() => setDownloadPrefillUrl(undefined)}
+                onInstalled={refreshAll}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "gallery" && (
+              <GalleryPage
+                items={gallery}
+                characters={characters}
+                loading={loadingData}
+                onOpenViewer={setViewerItem}
+                onReusePrompt={handleReusePrompt}
+                onVariation={handleVariation}
+                onEditImage={handleEditGalleryItem}
+                onGoGenerate={() => setPage("generate")}
+                onRefreshAll={refreshAll}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "settings" && (
+              <SettingsPage
+                settingsInfo={settingsInfo}
+                workflows={workflows}
+                onSaved={(next) =>
+                  setSettingsInfo((prev) => (prev ? { ...prev, settings: next } : null))
+                }
+                onRefreshAll={refreshAll}
+                onOpenSetupWizard={() => setShowSetupWizard(true)}
+                onToast={showToast}
+              />
+            )}
           </div>
-          <div className="top-status">
-            <Cpu size={15} />
-            <span>
-              {modelsInfo?.active_checkpoint
-                ? modelsInfo.active_checkpoint.replace(/\.safetensors$/i, "")
-                : comfy.connected
-                ? "LOCAL ENGINE READY"
-                : "ENGINE OFFLINE"}
-            </span>
-            <span className={`dot ${comfy.connected ? "good" : "bad"}`} />
+        </main>
+
+        {showSetupWizard && (
+          <SetupWizard
+            onClose={() => setShowSetupWizard(false)}
+            onCompleted={refreshAll}
+          />
+        )}
+
+        {viewerItem && (
+          <ImageLightbox
+            item={viewerItem}
+            onClose={() => setViewerItem(null)}
+            onReusePrompt={handleReusePrompt}
+            onVariation={handleVariation}
+            onEdit={handleEditGalleryItem}
+            onDelete={(item) => setLightboxDeleteItem(item)}
+          />
+        )}
+
+        {lightboxDeleteItem && (
+          <ConfirmModal
+            title="Delete image from Gallery?"
+            description="This permanently removes the image file and its metadata from your local Gallery."
+            onCancel={() => setLightboxDeleteItem(null)}
+            onConfirm={confirmLightboxDelete}
+          />
+        )}
+
+        {toast && (
+          <div className={`toast ${toast.type}`} role="status">
+            {toast.type === "success" ? (
+              <CheckCircle2 size={16} color="var(--accent-mint)" />
+            ) : toast.type === "error" ? (
+              <AlertCircle size={16} color="var(--accent-rose)" />
+            ) : (
+              <Info size={16} color="var(--accent-violet)" />
+            )}
+            <span>{toast.message}</span>
           </div>
-        </header>
-
-        <div className="content">
-          {page === "dashboard" && (
-            <DashboardPage
-              backendOk={backendOk}
-              comfy={comfy}
-              characters={characters}
-              loraCount={loras.length}
-              gallery={gallery}
-              trainingJobs={trainingJobs}
-              onNavigate={setPage}
-              onGenerateWithCharacter={handleGenerateWithCharacter}
-              onOpenGalleryItem={setViewerItem}
-            />
-          )}
-
-          {page === "generate" && (
-            <GeneratePage
-              comfy={comfy}
-              workflows={workflows}
-              modelsInfo={modelsInfo}
-              loraOptions={loraOptions}
-              loraPresets={loraPresets}
-              generationPresets={generationPresets}
-              settings={activeSettings}
-              prefill={genPrefill}
-              onClearPrefill={() => setGenPrefill(null)}
-              onGalleryUpdated={() => refreshAll()}
-              onLoraPresetsChanged={refreshLoraPresets}
-              onOpenViewer={setViewerItem}
-              onEditImage={handleEditGalleryItem}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "edit" && (
-            <EditPage
-              comfy={comfy}
-              workflows={workflows}
-              modelsInfo={modelsInfo}
-              loraOptions={loraOptions}
-              loraPresets={loraPresets}
-              gallery={gallery}
-              settings={activeSettings}
-              prefill={editPrefill}
-              onClearPrefill={() => setEditPrefill(null)}
-              onGalleryUpdated={() => refreshAll()}
-              onLoraPresetsChanged={refreshLoraPresets}
-              onOpenViewer={setViewerItem}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "checkpoints" && (
-            <ModelsPage
-              view="checkpoints"
-              modelsInfo={modelsInfo}
-              loading={loadingData && !modelsInfo}
-              onRefresh={refreshModels}
-              onUseLora={handleUseLoraFromModels}
-              onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
-              onOpenDownloads={handleOpenDownloads}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "loras" && (
-            <ModelsPage
-              view="loras"
-              modelsInfo={modelsInfo}
-              loading={loadingData && !modelsInfo}
-              onRefresh={refreshModels}
-              onUseLora={handleUseLoraFromModels}
-              onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
-              onOpenDownloads={handleOpenDownloads}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "datasets" && (
-            <DatasetManagerPage
-              datasets={datasets}
-              onRefreshAll={refreshAll}
-              onTrainDataset={handleTrainDataset}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "train" && (
-            <TrainCharacterPage
-              trainingEnv={trainingEnv}
-              jobs={trainingJobs}
-              datasets={datasets}
-              initialDataset={trainDatasetPrefill}
-              onClearInitialDataset={() => setTrainDatasetPrefill(null)}
-              onRefreshAll={refreshAll}
-              onOpenCharacters={() => setPage("characters")}
-              onOpenDatasets={() => setPage("datasets")}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "characters" && (
-            <CharactersPage
-              characters={characters}
-              loading={loadingData}
-              onGenerateWithCharacter={handleGenerateWithCharacter}
-              onEditWithCharacter={handleEditWithCharacter}
-              onGoTrain={() => setPage("train")}
-              onRefreshAll={refreshAll}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "civitai" && (
-            <CivitaiImportPage
-              prefillUrl={downloadPrefillUrl}
-              onClearPrefillUrl={() => setDownloadPrefillUrl(undefined)}
-              onInstalled={refreshAll}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "gallery" && (
-            <GalleryPage
-              items={gallery}
-              characters={characters}
-              loading={loadingData}
-              onOpenViewer={setViewerItem}
-              onReusePrompt={handleReusePrompt}
-              onVariation={handleVariation}
-              onGoGenerate={() => setPage("generate")}
-              onRefreshAll={refreshAll}
-              onToast={showToast}
-            />
-          )}
-
-          {page === "settings" && (
-            <SettingsPage
-              settingsInfo={settingsInfo}
-              workflows={workflows}
-              onSaved={(next) =>
-                setSettingsInfo((prev) => (prev ? { ...prev, settings: next } : null))
-              }
-              onRefreshAll={refreshAll}
-              onOpenSetupWizard={() => setShowSetupWizard(true)}
-              onToast={showToast}
-            />
-          )}
-        </div>
-      </main>
-
-      {showSetupWizard && (
-        <SetupWizard
-          onClose={() => setShowSetupWizard(false)}
-          onCompleted={refreshAll}
-        />
-      )}
-
-      {viewerItem && (
-        <ImageLightbox
-          item={viewerItem}
-          onClose={() => setViewerItem(null)}
-          onReusePrompt={handleReusePrompt}
-          onVariation={handleVariation}
-          onEdit={handleEditGalleryItem}
-          onDelete={(item) => setLightboxDeleteItem(item)}
-        />
-      )}
-
-      {lightboxDeleteItem && (
-        <ConfirmModal
-          title="Delete image from Gallery?"
-          description="This permanently removes the image file and its metadata from your local Gallery."
-          onCancel={() => setLightboxDeleteItem(null)}
-          onConfirm={confirmLightboxDelete}
-        />
-      )}
-
-      {toast && (
-        <div className={`toast ${toast.type}`}>
-          {toast.type === "success" ? (
-            <CheckCircle2 size={16} color="#63d6a1" />
-          ) : toast.type === "error" ? (
-            <AlertCircle size={16} color="#ef7777" />
-          ) : (
-            <Info size={16} color="#b49aff" />
-          )}
-          <span>{toast.message}</span>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </>
   );
 }

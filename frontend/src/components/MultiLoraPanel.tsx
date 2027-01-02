@@ -127,20 +127,20 @@ export function MultiLoraPanel({
             const compat = compatibility?.loras.find((c) => c.lora_name === item.lora_name);
             const borderColor =
               compat?.status === "incompatible"
-                ? "#8f3a3a"
+                ? "var(--accent-rose)"
                 : compat?.status === "warning"
-                ? "#8a6d2f"
+                ? "var(--accent-amber)"
                 : item.enabled
-                ? "#413366"
-                : "#262432";
+                ? "var(--border-accent)"
+                : "var(--border-glass)";
 
             return (
               <div
                 key={item.lora_name}
                 style={{
-                  background: item.enabled ? "#100f18" : "#0b0a10",
+                  background: item.enabled ? "var(--surface-input)" : "var(--surface-subtle)",
                   border: `1px solid ${borderColor}`,
-                  borderRadius: 9,
+                  borderRadius: 12,
                   padding: 10,
                   opacity: item.enabled ? 1 : 0.6,
                 }}
@@ -151,7 +151,7 @@ export function MultiLoraPanel({
                     checked={item.enabled}
                     onChange={(e) => updateItem(idx, { enabled: e.target.checked })}
                     title="Enable or disable LoRA"
-                    style={{ width: "auto", accentColor: "#a17ef0" }}
+                    style={{ width: "auto", accentColor: "var(--accent-violet)" }}
                   />
                   {opt?.thumbnail_url ? (
                     <img
@@ -165,10 +165,10 @@ export function MultiLoraPanel({
                         width: 28,
                         height: 28,
                         borderRadius: 6,
-                        background: "#231d36",
+                        background: "var(--surface-pill)",
                         display: "grid",
                         placeItems: "center",
-                        color: "#b49aff",
+                        color: "var(--accent-violet)",
                       }}
                     >
                       <UserRound size={14} />
@@ -220,7 +220,7 @@ export function MultiLoraPanel({
                     style={{
                       marginTop: 6,
                       fontSize: 10.5,
-                      color: compat.status === "incompatible" ? "#ff9c9c" : "#f0cb78",
+                      color: compat.status === "incompatible" ? "var(--accent-rose)" : "var(--accent-amber)",
                       display: "flex",
                       gap: 5,
                       alignItems: "flex-start",
@@ -235,7 +235,7 @@ export function MultiLoraPanel({
                   <div>
                     <div className="slider-meta" style={{ marginTop: 0 }}>
                       <span>Model Str</span>
-                      <b style={{ color: "#d7c9ff" }}>{item.strength_model.toFixed(2)}</b>
+                      <b style={{ color: "var(--accent-violet)" }}>{item.strength_model.toFixed(2)}</b>
                     </div>
                     <input
                       type="range"
@@ -251,7 +251,7 @@ export function MultiLoraPanel({
                   <div>
                     <div className="slider-meta" style={{ marginTop: 0 }}>
                       <span>CLIP Str</span>
-                      <b style={{ color: "#d7c9ff" }}>{item.strength_clip.toFixed(2)}</b>
+                      <b style={{ color: "var(--accent-violet)" }}>{item.strength_clip.toFixed(2)}</b>
                     </div>
                     <input
                       type="range"
@@ -307,7 +307,7 @@ export function MultiLoraPanel({
                 <button
                   type="button"
                   className="chip"
-                  style={{ padding: "6px 6px", color: "#ff9ea5" }}
+                  style={{ padding: "6px 6px", color: "var(--accent-rose)" }}
                   onClick={() => onDeletePreset(p.id)}
                   title="Delete combo"
                 >

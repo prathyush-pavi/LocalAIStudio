@@ -475,6 +475,7 @@ export async function waitForGeneration(
   imageUrl: string;
   filename: string;
   galleryItem: GalleryItem | null;
+  images: { filename: string; image_url: string }[];
 }> {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (shouldAbort?.()) {
@@ -484,11 +485,19 @@ export async function waitForGeneration(
     const result = await api.pollGeneration(promptId);
 
     if (result.status === "completed") {
+      const batch = (result.images ?? []).map((img) => ({
+        filename: img.filename,
+        image_url: apiUrl(img.image_url),
+      }));
       if (result.gallery_item?.image_url) {
+        const primaryUrl = apiUrl(result.gallery_item.image_url);
+        const primaryName =
+          result.gallery_item.original_filename || result.gallery_item.filename;
         return {
-          imageUrl: apiUrl(result.gallery_item.image_url),
-          filename: result.gallery_item.original_filename || result.gallery_item.filename,
+          imageUrl: primaryUrl,
+          filename: primaryName,
           galleryItem: result.gallery_item,
+          images: batch.length > 0 ? batch : [{ filename: primaryName, image_url: primaryUrl }],
         };
       }
       const first = result.images?.[0];
@@ -499,6 +508,7 @@ export async function waitForGeneration(
         imageUrl: apiUrl(first.image_url),
         filename: first.filename || "generated-image.png",
         galleryItem: null,
+        images: batch,
       };
     }
 

@@ -5,6 +5,7 @@ import {
   CloudDownload,
   Cpu,
   HardDrive,
+  Heart,
   Layers3,
   RefreshCw,
   Sparkles,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { api, apiUrl, formatBytes } from "../api";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { useFavorites } from "../preferences";
 import type { CuratedCheckpoint, ModelDetail, ModelsInfo } from "../types";
 
 type ModelsPageProps = {
@@ -56,6 +58,8 @@ export function ModelsPage({
   const [diskTotal, setDiskTotal] = useState(0);
   const [uploading, setUploading] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const { isFavorite: isFavCkpt, toggleFavorite: toggleFavCkpt } = useFavorites("checkpoints");
+  const { isFavorite: isFavLora, toggleFavorite: toggleFavLora } = useFavorites("loras");
 
   useEffect(() => {
     api
@@ -171,7 +175,7 @@ export function ModelsPage({
       {diskTotal > 0 && (
         <div className="notice-box" style={{ marginBottom: 18, justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <HardDrive size={15} color="#b49aff" />
+            <HardDrive size={15} color="var(--accent-violet)" />
             <span>
               Storage: <b>{formatBytes(diskFree)} free</b> / {formatBytes(diskTotal)} total
             </span>
@@ -191,7 +195,7 @@ export function ModelsPage({
           <section className="panel" style={{ marginBottom: 20 }}>
             <div className="panel-heading">
               <div>
-                <Cpu size={17} color="#b49aff" />
+                <Cpu size={17} color="var(--accent-violet)" />
                 <h3>Installed Checkpoints ({checkpointDetails.length})</h3>
               </div>
               <span className="subtle">{modelsInfo.checkpoints_dir}</span>
@@ -210,14 +214,29 @@ export function ModelsPage({
                     <div
                       key={ckpt.filename}
                       className="entity-card"
-                      style={{ borderColor: isActive ? "#8e70e6" : undefined }}
+                      style={{ borderColor: isActive ? "var(--border-accent)" : undefined }}
                     >
                       <div className="entity-body">
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
                           <h4 style={{ wordBreak: "break-word" }}>{ckpt.filename}</h4>
-                          <span className={`badge ${ckpt.valid ? "completed" : "failed"}`}>
-                            {ckpt.family_label}
-                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 28, height: 28, borderRadius: 8 }}
+                              onClick={() => toggleFavCkpt(ckpt.filename)}
+                              title={isFavCkpt(ckpt.filename) ? "Remove favourite" : "Favourite checkpoint"}
+                            >
+                              <Heart
+                                size={13}
+                                fill={isFavCkpt(ckpt.filename) ? "var(--accent-pink)" : "none"}
+                                color={isFavCkpt(ckpt.filename) ? "var(--accent-pink)" : "currentColor"}
+                              />
+                            </button>
+                            <span className={`badge ${ckpt.valid ? "completed" : "failed"}`}>
+                              {ckpt.family_label}
+                            </span>
+                          </div>
                         </div>
 
                         {!ckpt.valid && (
@@ -228,7 +247,7 @@ export function ModelsPage({
                         )}
 
                         {!ckpt.workflow_supported && ckpt.valid && (
-                          <div className="prompt-hint" style={{ color: "#f0cb78" }}>
+                          <div className="prompt-hint" style={{ color: "var(--accent-amber)" }}>
                             <AlertTriangle size={13} />
                             <span>Workflow not yet enabled for {ckpt.family_label}.</span>
                           </div>
@@ -289,7 +308,7 @@ export function ModelsPage({
           <section className="panel">
             <div className="panel-heading">
               <div>
-                <Sparkles size={17} color="#b49aff" />
+                <Sparkles size={17} color="var(--accent-violet)" />
                 <h3>Recommended Checkpoints for RTX 4050 (6 GB VRAM)</h3>
               </div>
               <span className="subtle">Upgrades over base v1.5</span>
@@ -339,7 +358,7 @@ export function ModelsPage({
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <Layers3 size={17} color="#b49aff" />
+              <Layers3 size={17} color="var(--accent-violet)" />
               <h3>Installed LoRAs ({modelsInfo.loras.length})</h3>
             </div>
             <span className="subtle">{modelsInfo.loras_dir}</span>
@@ -365,6 +384,14 @@ export function ModelsPage({
                       <span className={`badge badge-overlay ${compat.kind}`}>
                         {compat.text}
                       </span>
+                      <button
+                        type="button"
+                        className={`fav-pill-btn ${isFavLora(lora.filename) ? "active" : ""}`}
+                        onClick={() => toggleFavLora(lora.filename)}
+                        title={isFavLora(lora.filename) ? "Remove favourite" : "Favourite LoRA"}
+                      >
+                        <Heart size={13} fill={isFavLora(lora.filename) ? "currentColor" : "none"} />
+                      </button>
                     </div>
                     <div className="entity-body">
                       <h4>{lora.character_name || lora.filename.replace(/\.safetensors$/i, "")}</h4>

@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
+  Columns2,
   Download,
   ExternalLink,
-  Info,
+  Image as ImageIcon,
   RefreshCw,
+  SlidersHorizontal,
   UploadCloud,
   Wand2,
 } from "lucide-react";
@@ -43,6 +46,7 @@ type EditPageProps = {
   onGalleryUpdated: (item?: GalleryItem | null) => void;
   onLoraPresetsChanged: () => Promise<void>;
   onOpenViewer: (item: GalleryItem) => void;
+  onGoGallery: () => void;
   onToast: (msg: string, type?: "success" | "error" | "info") => void;
 };
 
@@ -59,6 +63,7 @@ export function EditPage({
   onGalleryUpdated,
   onLoraPresetsChanged,
   onOpenViewer,
+  onGoGallery,
   onToast,
 }: EditPageProps) {
   const [sourceMode, setSourceMode] = useState<"upload" | "gallery">(
@@ -87,6 +92,8 @@ export function EditPage({
   const [resultUrl, setResultUrl] = useState("");
   const [resultFilename, setResultFilename] = useState("");
   const [resultItem, setResultItem] = useState<GalleryItem | null>(null);
+  const [compareMode, setCompareMode] = useState<"slider" | "side">("slider");
+  const [splitPos, setSplitPos] = useState(50);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -95,7 +102,9 @@ export function EditPage({
 
   useEffect(() => {
     if (!workflow && workflows.length > 0) {
-      setWorkflow(workflows.includes(settings.default_workflow) ? settings.default_workflow : workflows[0]);
+      setWorkflow(
+        workflows.includes(settings.default_workflow) ? settings.default_workflow : workflows[0]
+      );
     }
   }, [workflows, workflow, settings.default_workflow]);
 
@@ -103,8 +112,13 @@ export function EditPage({
     if (!checkpoint) return;
     const enabled = selectedLoras.filter((l) => l.enabled).map((l) => l.lora_name);
     let cancelled = false;
-    api.checkCompatibility(checkpoint, enabled).then((res) => !cancelled && setCompatibility(res)).catch(() => {});
-    return () => { cancelled = true; };
+    api
+      .checkCompatibility(checkpoint, enabled)
+      .then((res) => !cancelled && setCompatibility(res))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [checkpoint, selectedLoras]);
 
   useEffect(() => {
@@ -123,14 +137,16 @@ export function EditPage({
       nextLoras = prefill.loras;
     } else if (prefill.lora_name) {
       const opt = loraOptions.find((o) => o.lora_name === prefill.lora_name);
-      nextLoras = [{
-        lora_name: prefill.lora_name,
-        strength_model: prefill.lora_strength ?? settings.default_lora_strength,
-        strength_clip: prefill.lora_strength ?? settings.default_lora_strength,
-        enabled: true,
-        character_id: opt?.character_id ?? null,
-        character_name: opt?.label ?? prefill.lora_name,
-      }];
+      nextLoras = [
+        {
+          lora_name: prefill.lora_name,
+          strength_model: prefill.lora_strength ?? settings.default_lora_strength,
+          strength_clip: prefill.lora_strength ?? settings.default_lora_strength,
+          enabled: true,
+          character_id: opt?.character_id ?? null,
+          character_name: opt?.label ?? prefill.lora_name,
+        },
+      ];
     }
     if (prefill.loras !== undefined || prefill.lora_name !== undefined) {
       setSelectedLoras(nextLoras);
@@ -146,7 +162,9 @@ export function EditPage({
   }, [prefill]);
 
   useEffect(() => {
-    return () => { if (uploadedPreviewUrl) URL.revokeObjectURL(uploadedPreviewUrl); };
+    return () => {
+      if (uploadedPreviewUrl) URL.revokeObjectURL(uploadedPreviewUrl);
+    };
   }, [uploadedPreviewUrl]);
 
   function handlePickFile(file: File) {
@@ -159,13 +177,18 @@ export function EditPage({
     setUploadedFile(file);
     setUploadedPreviewUrl(URL.createObjectURL(file));
     setSourceMode("upload");
+    setResultUrl("");
     setStatusKind("info");
     setStatusMessage(`Loaded "${file.name}". Ready to edit.`);
   }
 
   const selectedGalleryItem = gallery.find((item) => item.id === selectedGalleryId) ?? null;
   const beforePreviewUrl =
-    sourceMode === "upload" ? uploadedPreviewUrl : selectedGalleryItem ? apiUrl(selectedGalleryItem.image_url) : "";
+    sourceMode === "upload"
+      ? uploadedPreviewUrl
+      : selectedGalleryItem
+      ? apiUrl(selectedGalleryItem.image_url)
+      : "";
   const isCompatBlocked = compatibility !== null && !compatibility.compatible;
 
   async function handleEdit() {
@@ -246,121 +269,117 @@ export function EditPage({
       <div className="section-header">
         <div>
           <span className="eyebrow">Local Image-to-Image</span>
-          <h2>Image Edit</h2>
-          <p>Edit uploaded or Gallery images with active checkpoint switching and multiple compatible LoRAs.</p>
+          <h2>Image Editor</h2>
+          <p>Transform uploaded or Gallery images with checkpoint switching, LoRA stacking, and before/after comparison.</p>
         </div>
+        <button className="btn-secondary btn-sm" onClick={onGoGallery}>
+          <ArrowLeft size={14} /> Back to Gallery
+        </button>
       </div>
 
-      <div className="notice-box" style={{ marginBottom: 18 }}>
-        <Info size={16} color="#b49aff" style={{ flexShrink: 0, marginTop: 2 }} />
-        <div>
-          Runs real ComfyUI image-to-image (<code>LoadImage → VAEEncode → KSampler</code>) with sequential multi-LoRA chaining.
-          Masked brush inpainting and ControlNet are not yet configured.
-        </div>
-      </div>
-
-      <div className="studio-workspace">
-        <div className="workspace-main-col">
-          <section className="panel">
-            <div className="panel-heading">
-              <div><span className="step">Preview</span><h3>Before & After</h3></div>
-              {resultItem && <span className="badge completed">Saved in Gallery</span>}
-            </div>
-            {beforePreviewUrl || resultUrl ? (
-              <div className="compare-grid">
-                <div className="compare-card">
-                  <span className="eyebrow">Source</span>
-                  {beforePreviewUrl ? <img src={beforePreviewUrl} alt="Source" /> : <div className="muted" style={{ padding: 40, textAlign: "center" }}>No source</div>}
-                </div>
-                <div className="compare-card">
-                  <span className="eyebrow">Edited Output</span>
-                  {busy ? (
-                    <div style={{ minHeight: 240, display: "grid", placeItems: "center", color: "#b49aff" }}>
-                      <RefreshCw size={28} className="spin" />
-                    </div>
-                  ) : resultUrl ? (
-                    <img src={resultUrl} alt="Edited" style={{ cursor: "zoom-in" }} onClick={() => resultItem && onOpenViewer(resultItem)} />
-                  ) : (
-                    <div className="muted" style={{ padding: 40, textAlign: "center" }}>Result will appear here</div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="preview-empty" style={{ minHeight: 300 }}>
-                <div className="preview-icon"><Wand2 size={28} /></div>
-                <b>Select an image to edit</b>
-                <p>Upload an image or choose one from your Gallery.</p>
-              </div>
-            )}
-
-            {resultUrl && (
-              <div className="image-actions">
-                <button className="btn-primary btn-sm" onClick={() => downloadUrl(resultUrl, resultFilename || "localai-edit.png")}>
-                  <Download size={14} /> Download
-                </button>
-                {resultItem && (
-                  <button className="btn-secondary btn-sm" onClick={() => onOpenViewer(resultItem)}>
-                    <ExternalLink size={14} /> Full viewer
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div className={`status-message ${statusKind === "error" ? "error" : statusKind === "success" ? "success" : ""}`}>
-              {busy ? <RefreshCw size={15} className="spin" /> : statusKind === "error" ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
-              <span>{statusMessage}</span>
-            </div>
-          </section>
-
-          <section className="panel">
-            <div className="panel-heading" style={{ marginBottom: 12 }}>
-              <h3>Source Image</h3>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button className={`btn-secondary btn-sm ${sourceMode === "upload" ? "active" : ""}`} onClick={() => setSourceMode("upload")}>Upload</button>
-                <button className={`btn-secondary btn-sm ${sourceMode === "gallery" ? "active" : ""}`} onClick={() => setSourceMode("gallery")}>Gallery ({gallery.length})</button>
+      <div className="generate-shell">
+        {/* Left: Editing Controls */}
+        <aside className="generate-controls-col">
+          <div className="panel" style={{ marginBottom: 0 }}>
+            <div className="panel-heading" style={{ marginBottom: 10 }}>
+              <div>
+                <span className="step">Source</span>
+                <h3>Input Image</h3>
               </div>
             </div>
+
+            <div className="chip-row" style={{ marginBottom: 10 }}>
+              <button
+                type="button"
+                className={`chip ${sourceMode === "upload" ? "active" : ""}`}
+                onClick={() => setSourceMode("upload")}
+              >
+                Upload File
+              </button>
+              <button
+                type="button"
+                className={`chip ${sourceMode === "gallery" ? "active" : ""}`}
+                onClick={() => setSourceMode("gallery")}
+              >
+                From Gallery ({gallery.length})
+              </button>
+            </div>
+
             {sourceMode === "upload" ? (
               <div
                 className={`dropzone ${dragging ? "dragging" : ""}`}
+                style={{ padding: "18px 14px" }}
                 onClick={() => fileInputRef.current?.click()}
-                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
                 onDragLeave={() => setDragging(false)}
-                onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files?.[0]; if (f) handlePickFile(f); }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) handlePickFile(f);
+                }}
               >
-                <UploadCloud size={26} color="#b49aff" style={{ margin: "0 auto" }} />
-                <b>{uploadedFile ? uploadedFile.name : "Drop image or click to browse"}</b>
-                <p>PNG, JPG, WebP · Max 20 MB</p>
-                <input ref={fileInputRef} type="file" accept=".png,.jpg,.jpeg,.webp" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) handlePickFile(f); e.target.value = ""; }} />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handlePickFile(f);
+                  }}
+                />
+                <UploadCloud size={24} color="var(--accent-violet)" />
+                <p style={{ margin: "6px 0 0", fontSize: 12.5 }}>
+                  {uploadedFile ? uploadedFile.name : "Drop PNG/JPG/WebP or click to browse"}
+                </p>
               </div>
             ) : gallery.length === 0 ? (
-              <p className="muted">Gallery is empty. Generate an image or upload one.</p>
+              <p className="muted">No images in Gallery yet. Switch to Upload File.</p>
             ) : (
               <div className="gallery-pick-grid">
-                {gallery.map((item) => (
-                  <button key={item.id} type="button" className={`gallery-pick-btn ${selectedGalleryId === item.id ? "selected" : ""}`} onClick={() => { setSelectedGalleryId(item.id); if (!prompt.trim() && item.prompt) setPrompt(item.prompt); }}>
+                {gallery.slice(0, 24).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`gallery-pick-btn ${selectedGalleryId === item.id ? "active" : ""}`}
+                    onClick={() => {
+                      setSelectedGalleryId(item.id);
+                      if (!prompt.trim() && item.prompt) setPrompt(item.prompt);
+                    }}
+                    title={item.prompt}
+                  >
                     <img src={apiUrl(item.image_url)} alt={item.prompt} />
                   </button>
                 ))}
               </div>
             )}
-          </section>
-        </div>
+          </div>
 
-        <aside className="workspace-settings-col">
-          <div className="panel">
-            <div className="panel-heading" style={{ marginBottom: 12 }}>
-              <div><span className="step">Edit</span><h3>Controls</h3></div>
-            </div>
-            <label className="field-label">Editing Instructions</label>
-            <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe the desired edited result..." />
+          <div className="panel" style={{ marginBottom: 0 }}>
+            <label className="field-label" style={{ marginTop: 0 }}>Edit Instructions</label>
+            <textarea
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Describe the changes, style, lighting, or scene transformation..."
+            />
+
             <label className="field-label">Negative Prompt</label>
-            <textarea className="compact" value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} />
+            <textarea
+              className="compact"
+              value={negativePrompt}
+              onChange={(e) => setNegativePrompt(e.target.value)}
+            />
 
             <label className="field-label">Checkpoint</label>
             <select value={checkpoint} onChange={(e) => setCheckpoint(e.target.value)}>
               {(modelsInfo?.checkpoint_details ?? []).map((c) => (
-                <option key={c.filename} value={c.filename}>{c.filename} ({c.family_label})</option>
+                <option key={c.filename} value={c.filename}>
+                  {c.filename} ({c.family_label})
+                </option>
               ))}
             </select>
 
@@ -370,38 +389,206 @@ export function EditPage({
               compatibility={compatibility}
               presets={loraPresets}
               onChange={setSelectedLoras}
-              onInsertTrigger={(w) => setPrompt((prev) => insertTriggerWord(prev, w))}
-              onSavePreset={async (name, loras) => { await api.createLoraPreset(name, loras); await onLoraPresetsChanged(); }}
-              onDeletePreset={async (id) => { await api.deleteLoraPreset(id); await onLoraPresetsChanged(); }}
+              onInsertTrigger={(w) => setPrompt((p) => insertTriggerWord(p, w))}
+              onSavePreset={async (n, l) => {
+                await api.createLoraPreset(n, l);
+                await onLoraPresetsChanged();
+              }}
+              onDeletePreset={async (id) => {
+                await api.deleteLoraPreset(id);
+                await onLoraPresetsChanged();
+              }}
             />
 
             {compatibility && compatibility.errors.length > 0 && (
-              <div className="status-message error"><AlertTriangle size={14} /><span>{compatibility.errors.join(" ")}</span></div>
+              <div className="status-message error" style={{ marginTop: 10 }}>
+                <AlertTriangle size={15} />
+                <span>{compatibility.errors.join(" ")}</span>
+              </div>
             )}
 
             <label className="field-label">
               <span>Denoise Strength</span>
               <span className="val">{denoise.toFixed(2)}</span>
             </label>
-            <input type="range" min={0.1} max={1.0} step={0.05} value={denoise} onChange={(e) => setDenoise(parseFloat(e.target.value))} />
+            <input
+              type="range"
+              min={0.15}
+              max={0.95}
+              step={0.05}
+              value={denoise}
+              onChange={(e) => setDenoise(parseFloat(e.target.value))}
+            />
+            <div className="slider-meta">
+              <span>Subtle (0.15)</span>
+              <span>Reimagine (0.95)</span>
+            </div>
 
-            <div className="controls-row">
+            <div className="controls-row" style={{ marginTop: 8 }}>
               <div className="control">
                 <label className="field-label">Steps</label>
-                <input type="number" min={1} max={80} value={steps} onChange={(e) => setSteps(Number(e.target.value) || 20)} />
+                <input
+                  type="number"
+                  min={1}
+                  max={80}
+                  value={steps}
+                  onChange={(e) => setSteps(Number(e.target.value) || 24)}
+                />
               </div>
               <div className="control">
                 <label className="field-label">CFG</label>
-                <input type="number" min={1} max={20} step={0.5} value={cfg} onChange={(e) => setCfg(Number(e.target.value) || 7)} />
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  step={0.5}
+                  value={cfg}
+                  onChange={(e) => setCfg(Number(e.target.value) || 7)}
+                />
               </div>
             </div>
 
-            <button className="generate-btn" disabled={busy || !beforePreviewUrl || !prompt.trim() || !comfy.connected || isCompatBlocked} onClick={handleEdit}>
+            <button
+              className="generate-btn"
+              style={{ width: "100%", marginTop: 16 }}
+              disabled={busy || !beforePreviewUrl || !prompt.trim() || !comfy.connected || isCompatBlocked}
+              onClick={handleEdit}
+            >
               {busy ? <RefreshCw size={17} className="spin" /> : <Wand2 size={17} />}
               {busy ? "Applying Edit..." : "Apply Edit"}
             </button>
           </div>
         </aside>
+
+        {/* Centre: Dominant Canvas & Before/After Comparison */}
+        <section className="generate-canvas-col">
+          <div className="panel" style={{ marginBottom: 0 }}>
+            <div className="panel-heading">
+              <div>
+                <span className="step">Canvas</span>
+                <h3>{resultUrl ? "Before & After Comparison" : "Source Preview"}</h3>
+              </div>
+
+              {beforePreviewUrl && resultUrl && (
+                <div className="chip-row">
+                  <button
+                    type="button"
+                    className={`chip ${compareMode === "slider" ? "active" : ""}`}
+                    onClick={() => setCompareMode("slider")}
+                  >
+                    <SlidersHorizontal size={12} style={{ marginRight: 4, verticalAlign: "-1px" }} />
+                    Slider
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip ${compareMode === "side" ? "active" : ""}`}
+                    onClick={() => setCompareMode("side")}
+                  >
+                    <Columns2 size={12} style={{ marginRight: 4, verticalAlign: "-1px" }} />
+                    Side-by-Side
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {!beforePreviewUrl && !resultUrl ? (
+              <div className="preview-empty" style={{ minHeight: 440 }}>
+                <div className="preview-icon">
+                  <ImageIcon size={28} />
+                </div>
+                <b>Select or upload an image to edit</b>
+                <p>Choose an artwork from your Gallery or drop an image on the left to start editing.</p>
+              </div>
+            ) : beforePreviewUrl && resultUrl ? (
+              compareMode === "slider" ? (
+                <div>
+                  <div className="compare-slider-wrap">
+                    <img src={resultUrl} alt="Edited result" />
+                    <div
+                      className="compare-slider-overlay"
+                      style={{ clipPath: `inset(0 ${100 - splitPos}% 0 0)` }}
+                    >
+                      <img src={beforePreviewUrl} alt="Original source" />
+                    </div>
+                    <div className="compare-slider-divider" style={{ left: `${splitPos}%` }} />
+                  </div>
+                  <div style={{ marginTop: 10 }}>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={splitPos}
+                      onChange={(e) => setSplitPos(Number(e.target.value))}
+                      aria-label="Before and after split position"
+                    />
+                    <div className="slider-meta">
+                      <span>Original</span>
+                      <span>Edited</span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="compare-grid">
+                  <div className="compare-card">
+                    <span className="eyebrow">Before</span>
+                    <img src={beforePreviewUrl} alt="Original source" />
+                  </div>
+                  <div className="compare-card">
+                    <span className="eyebrow">After</span>
+                    <img
+                      src={resultUrl}
+                      alt="Edited result"
+                      style={{ cursor: "zoom-in" }}
+                      onClick={() => resultItem && onOpenViewer(resultItem)}
+                    />
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="canvas-stage">
+                <img
+                  className="canvas-artwork"
+                  src={resultUrl || beforePreviewUrl}
+                  alt={resultUrl ? "Edited result" : "Source preview"}
+                />
+              </div>
+            )}
+
+            {resultUrl && (
+              <div className="image-actions" style={{ marginTop: 14 }}>
+                <button
+                  className="btn-primary btn-sm"
+                  onClick={() => downloadUrl(resultUrl, resultFilename || "localai-edit.png")}
+                >
+                  <Download size={14} /> Download Edited Image
+                </button>
+                {resultItem && (
+                  <button
+                    className="btn-secondary btn-sm"
+                    onClick={() => onOpenViewer(resultItem)}
+                  >
+                    <ExternalLink size={14} /> Open in Viewer
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div
+              className={`status-message ${
+                statusKind === "error" ? "error" : statusKind === "success" ? "success" : ""
+              }`}
+            >
+              {busy ? (
+                <RefreshCw size={15} className="spin" />
+              ) : statusKind === "error" ? (
+                <AlertCircle size={15} />
+              ) : (
+                <CheckCircle2 size={15} />
+              )}
+              <span>{statusMessage}</span>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );

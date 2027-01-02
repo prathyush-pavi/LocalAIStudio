@@ -331,7 +331,7 @@ export function DatasetManagerPage({
               </button>
             </div>
             {hfInfo && (
-              <div style={{ marginTop: 12, padding: 12, background: "#0f0e16", borderRadius: 10, border: "1px solid #2e2b3e" }}>
+              <div style={{ marginTop: 12, padding: 12, background: "var(--surface-input)", borderRadius: 12, border: "1px solid var(--border-glass)" }}>
                 <div className="connection-row">
                   <span>Repository</span>
                   <code>{hfInfo.repo_id}</code>
@@ -449,14 +449,14 @@ export function DatasetManagerPage({
                     padding: 10,
                     borderRadius: 10,
                     cursor: "pointer",
-                    background: selectedId === ds.id ? "#241d38" : "#100f17",
-                    border: `1px solid ${selectedId === ds.id ? "#7c61c4" : "#282536"}`,
+                    background: selectedId === ds.id ? "var(--surface-pill)" : "var(--surface-subtle)",
+                    border: `1px solid ${selectedId === ds.id ? "var(--border-accent)" : "var(--border-glass)"}`,
                   }}
                 >
                   {ds.thumbnail_url ? (
                     <img src={apiUrl(ds.thumbnail_url)} alt={ds.name} style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 7 }} />
                   ) : (
-                    <div style={{ width: 52, height: 52, borderRadius: 7, background: "#1b1826", display: "grid", placeItems: "center" }}>
+                    <div style={{ width: 52, height: 52, borderRadius: 7, background: "var(--surface-pill)", display: "grid", placeItems: "center" }}>
                       <FolderArchive size={20} />
                     </div>
                   )}

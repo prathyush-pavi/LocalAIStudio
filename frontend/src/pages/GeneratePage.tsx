@@ -3,9 +3,14 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
+  Heart,
   ImagePlus,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Repeat2,
   Shuffle,
@@ -22,6 +27,7 @@ import {
   waitForGeneration,
 } from "../api";
 import { MultiLoraPanel } from "../components/MultiLoraPanel";
+import { useFavorites } from "../preferences";
 import type {
   ComfyStatus,
   CompatibilityResult,
@@ -35,6 +41,12 @@ import type {
   SelectedLora,
   StudioSettings,
 } from "../types";
+
+type BatchEntry = {
+  imageUrl: string;
+  filename: string;
+  galleryItem: GalleryItem | null;
+};
 
 type GeneratePageProps = {
   comfy: ComfyStatus;
@@ -86,20 +98,30 @@ export function GeneratePage({
   const [seed, setSeed] = useState<string>("");
   const [highresRefine, setHighresRefine] = useState(false);
   const [refineScale, setRefineScale] = useState(1.5);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [variationSource, setVariationSource] = useState<GalleryItem | null>(null);
   const [variationDenoise, setVariationDenoise] = useState(0.6);
 
   const [busy, setBusy] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const abortRef = useRef(false);
   const [statusMessage, setStatusMessage] = useState(
-    "Select a checkpoint, add optional LoRAs, enter a prompt, and click Generate."
+    "Select a checkpoint, add optional LoRAs, enter a prompt, and generate."
   );
   const [statusKind, setStatusKind] = useState<"info" | "success" | "error">("info");
-  const [currentImageUrl, setCurrentImageUrl] = useState("");
-  const [currentFilename, setCurrentFilename] = useState("");
-  const [currentGalleryItem, setCurrentGalleryItem] = useState<GalleryItem | null>(null);
+
+  const [batchEntries, setBatchEntries] = useState<BatchEntry[]>([]);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
   const [recentPrompts, setRecentPrompts] = useState<string[]>([]);
+
+  const { isFavorite, toggleFavorite } = useFavorites("images");
+
+  const activeEntry = batchEntries[activeIdx] ?? null;
+  const currentImageUrl = activeEntry?.imageUrl || "";
+  const currentFilename = activeEntry?.filename || "";
+  const currentGalleryItem = activeEntry?.galleryItem || null;
 
   const activeCkptDetail: ModelDetail | null = useMemo(() => {
     const list = modelsInfo?.checkpoint_details ?? [];
@@ -122,7 +144,6 @@ export function GeneratePage({
     }
   }, [workflows, workflow, settings.default_workflow]);
 
-  // Live compatibility check whenever checkpoint or enabled LoRAs change
   useEffect(() => {
     if (!checkpoint) return;
     const enabledNames = selectedLoras.filter((l) => l.enabled).map((l) => l.lora_name);
@@ -187,8 +208,15 @@ export function GeneratePage({
 
     setVariationSource(prefill.variationSource ?? null);
     if (prefill.variationSource) {
-      setCurrentImageUrl(apiUrl(prefill.variationSource.image_url));
-      setCurrentGalleryItem(prefill.variationSource);
+      setBatchEntries([
+        {
+          imageUrl: apiUrl(prefill.variationSource.image_url),
+          filename:
+            prefill.variationSource.original_filename || prefill.variationSource.filename,
+          galleryItem: prefill.variationSource,
+        },
+      ]);
+      setActiveIdx(0);
       setStatusMessage("Variation source loaded. Adjust settings and click Generate.");
       setStatusKind("info");
     }
@@ -221,7 +249,7 @@ export function GeneratePage({
         if (res.refine_scale) setRefineScale(res.refine_scale);
       }
     }
-    onToast(`Applied "${preset.label}" preset.`, "info");
+    onToast(`Applied "${preset.label}" style preset.`, "info");
   }
 
   async function handleSaveLoraPreset(name: string, loras: SelectedLora[]) {
@@ -278,6 +306,7 @@ export function GeneratePage({
 
     abortRef.current = false;
     setBusy(true);
+    setElapsedSec(0);
     setStatusKind("info");
     setStatusMessage(variationSource ? "Creating variation..." : "Submitting to ComfyUI...");
 
@@ -296,7 +325,10 @@ export function GeneratePage({
         formData.append("cfg", String(cfg));
         formData.append("sampler_name", samplerName);
         formData.append("scheduler", scheduler);
-        formData.append("seed", String(Number.isFinite(parsedSeed) && parsedSeed > 0 ? parsedSeed : 0));
+        formData.append(
+          "seed",
+          String(Number.isFinite(parsedSeed) && parsedSeed > 0 ? parsedSeed : 0)
+        );
         formData.append("source_gallery_id", variationSource.id);
         const submitted = await api.submitEdit(formData);
         promptId = submitted.prompt_id;
@@ -323,13 +355,32 @@ export function GeneratePage({
 
       const result = await waitForGeneration(
         promptId,
-        (attempt) => setStatusMessage(`Generating locally... (${Math.round(attempt * 1.5)}s elapsed)`),
+        (attempt) => {
+          const sec = Math.round(attempt * 1.5);
+          setElapsedSec(sec);
+          setStatusMessage(`Generating locally... (${sec}s elapsed)`);
+        },
         () => abortRef.current
       );
 
-      setCurrentImageUrl(result.imageUrl);
-      setCurrentFilename(result.filename);
-      setCurrentGalleryItem(result.galleryItem);
+      const newEntries: BatchEntry[] =
+        result.images && result.images.length > 0
+          ? result.images.map((img, i) => ({
+              imageUrl: img.image_url,
+              filename: img.filename,
+              galleryItem: i === 0 ? result.galleryItem : null,
+            }))
+          : [
+              {
+                imageUrl: result.imageUrl,
+                filename: result.filename,
+                galleryItem: result.galleryItem,
+              },
+            ];
+
+      setBatchEntries(newEntries);
+      setActiveIdx(0);
+      setZoomed(false);
       setRecentPrompts((prev) =>
         [finalPrompt, ...prev.filter((p) => p !== finalPrompt)].slice(0, 6)
       );
@@ -356,93 +407,20 @@ export function GeneratePage({
   const isCompatBlocked = compatibility !== null && !compatibility.compatible;
 
   return (
-    <div className="studio-workspace">
-      <div className="workspace-main-col">
-        {variationSource && (
-          <div className="source-banner">
-            <img src={apiUrl(variationSource.image_url)} alt="Variation source" />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <b style={{ fontSize: 12.5, display: "block" }}>Generating variation from Gallery image</b>
-              <small className="muted">Uses image-to-image with denoise {variationDenoise.toFixed(2)}.</small>
-            </div>
-            <button className="btn-secondary btn-sm" onClick={() => setVariationSource(null)}>
-              <X size={13} /> Clear
-            </button>
-          </div>
-        )}
-
-        <section className="panel">
-          <div className="panel-heading">
-            <div>
-              <span className="step">Canvas</span>
-              <h3>Image Workspace</h3>
-            </div>
-            {currentGalleryItem && <span className="badge completed">Saved in Gallery</span>}
-          </div>
-
-          {currentImageUrl ? (
-            <div className="generated-preview">
-              <img
-                src={currentImageUrl}
-                alt="Generated output"
-                onClick={() => currentGalleryItem && onOpenViewer(currentGalleryItem)}
-              />
-              <div className="image-actions">
-                <button
-                  className="btn-primary btn-sm"
-                  onClick={() => downloadUrl(currentImageUrl, currentFilename || "localai-image.png")}
-                >
-                  <Download size={14} /> Download
-                </button>
-                {currentGalleryItem && (
-                  <>
-                    <button className="btn-secondary btn-sm" onClick={() => onOpenViewer(currentGalleryItem)}>
-                      <ExternalLink size={14} /> Full viewer
-                    </button>
-                    <button className="btn-secondary btn-sm" onClick={() => setVariationSource(currentGalleryItem)}>
-                      <Repeat2 size={14} /> Variation
-                    </button>
-                    <button className="btn-secondary btn-sm" onClick={() => onEditImage(currentGalleryItem)}>
-                      <Wand2 size={14} /> Edit
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="preview-empty">
-              <div className="preview-icon">
-                {busy ? <RefreshCw size={28} className="spin" /> : <ImagePlus size={28} />}
-              </div>
-              <b>{busy ? "Rendering locally..." : "Your canvas is waiting"}</b>
-              <p>
-                {busy
-                  ? "ComfyUI is generating your image. It will appear here and save to Gallery automatically."
-                  : "Pick a checkpoint, optionally combine compatible LoRAs, choose a preset, and generate."}
-              </p>
-            </div>
-          )}
-
-          <div className={`status-message ${statusKind === "error" ? "error" : statusKind === "success" ? "success" : ""}`}>
-            {busy ? (
-              <RefreshCw size={15} className="spin" />
-            ) : statusKind === "error" ? (
-              <AlertCircle size={15} />
-            ) : (
-              <CheckCircle2 size={15} />
-            )}
-            <span>{statusMessage}</span>
-          </div>
-        </section>
-
-        <section className="panel">
+    <div className="generate-shell">
+      {/* Left: Generation Controls */}
+      <aside className="generate-controls-col">
+        <div className="panel" style={{ marginBottom: 0 }}>
           <div className="panel-heading" style={{ marginBottom: 10 }}>
-            <h3>Prompts & Style Presets</h3>
+            <div>
+              <span className="step">Prompts</span>
+              <h3>Creative Direction</h3>
+            </div>
             <span className="subtle">{activeCkptDetail?.family_label || "SD 1.5"}</span>
           </div>
 
           {generationPresets.length > 0 && (
-            <div className="chip-row" style={{ marginBottom: 12 }}>
+            <div className="chip-row" style={{ marginBottom: 10 }}>
               {generationPresets.map((p) => (
                 <button key={p.id} type="button" className="chip" onClick={() => applyPreset(p)}>
                   {p.label}
@@ -456,7 +434,7 @@ export function GeneratePage({
             id="gen-prompt"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe subject, costume, pose, lighting, camera angle, atmosphere..."
+            placeholder="Describe subject, lighting, mood, composition, camera..."
           />
 
           <label className="field-label" htmlFor="gen-neg-prompt">Negative Prompt</label>
@@ -468,28 +446,19 @@ export function GeneratePage({
           />
 
           {recentPrompts.length > 0 && (
-            <div style={{ marginTop: 12 }}>
+            <div style={{ marginTop: 10 }}>
               <span className="eyebrow">Recent Session Prompts</span>
-              {recentPrompts.map((item, i) => (
+              {recentPrompts.slice(0, 3).map((item, i) => (
                 <button key={i} className="history-item" onClick={() => setPrompt(item)}>
                   {item}
                 </button>
               ))}
             </div>
           )}
-        </section>
-      </div>
+        </div>
 
-      <aside className="workspace-settings-col">
-        <div className="panel">
-          <div className="panel-heading" style={{ marginBottom: 12 }}>
-            <div>
-              <span className="step">Settings</span>
-              <h3>Model & Controls</h3>
-            </div>
-          </div>
-
-          <label className="field-label" htmlFor="gen-ckpt">
+        <div className="panel" style={{ marginBottom: 0 }}>
+          <label className="field-label" htmlFor="gen-ckpt" style={{ marginTop: 0 }}>
             <span>Checkpoint</span>
             <span className="val">{activeCkptDetail?.family_label || "—"}</span>
           </label>
@@ -532,12 +501,12 @@ export function GeneratePage({
 
           {compatibility && compatibility.warnings.length > 0 && compatibility.compatible && (
             <div className="notice-box" style={{ marginTop: 10, padding: "8px 10px", fontSize: 11 }}>
-              <AlertTriangle size={14} color="#f0cb78" style={{ flexShrink: 0 }} />
+              <AlertTriangle size={14} color="var(--accent-amber)" style={{ flexShrink: 0 }} />
               <span>{compatibility.warnings.join(" ")}</span>
             </div>
           )}
 
-          {variationSource && (
+          {variationSource ? (
             <>
               <label className="field-label">
                 <span>Variation Strength (Denoise)</span>
@@ -552,12 +521,10 @@ export function GeneratePage({
                 onChange={(e) => setVariationDenoise(parseFloat(e.target.value))}
               />
             </>
-          )}
-
-          {!variationSource && (
+          ) : (
             <>
               <label className="field-label">
-                <span>Resolution & Wallpapers</span>
+                <span>Aspect Ratio & Dimensions</span>
                 <span className="val">{width} × {height}</span>
               </label>
               <div className="chip-row">
@@ -570,7 +537,7 @@ export function GeneratePage({
                       setWidth(r.width);
                       setHeight(r.height);
                       setHighresRefine(Boolean(r.refine));
-                      if (r.refine_scale) setRefineScale(r.refine_scale);
+                      if (resRefineScale(r.refine_scale)) setRefineScale(r.refine_scale!);
                     }}
                   >
                     {r.label}
@@ -595,96 +562,140 @@ export function GeneratePage({
                   onChange={(e) => setHeight(Number(e.target.value) || 512)}
                 />
               </div>
-
-              <label className="checkbox-row" style={{ marginTop: 10 }}>
-                <input
-                  type="checkbox"
-                  checked={highresRefine}
-                  onChange={(e) => setHighresRefine(e.target.checked)}
-                />
-                <span>
-                  2-Pass High-Res Refine ({refineScale.toFixed(2)}× upscale — uses extra VRAM/time)
-                </span>
-              </label>
             </>
           )}
 
-          <div className="controls-row-3" style={{ marginTop: 8 }}>
-            <div className="control">
-              <label className="field-label">Steps</label>
-              <input
-                type="number"
-                min={1}
-                max={80}
-                value={steps}
-                onChange={(e) => setSteps(Number(e.target.value) || 24)}
-              />
-            </div>
-            <div className="control">
-              <label className="field-label">CFG</label>
-              <input
-                type="number"
-                min={1}
-                max={20}
-                step={0.5}
-                value={cfg}
-                onChange={(e) => setCfg(Number(e.target.value) || 7)}
-              />
-            </div>
-            <div className="control">
-              <label className="field-label">Batch</label>
-              <select
-                value={batchSize}
-                onChange={(e) => setBatchSize(Number(e.target.value) || 1)}
-              >
-                {[1, 2, 3, 4].map((b) => (
-                  <option key={b} value={b}>{b}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="controls-row">
-            <div className="control">
-              <label className="field-label">Sampler</label>
-              <select value={samplerName} onChange={(e) => setSamplerName(e.target.value)}>
-                {(modelsInfo?.samplers?.length ? modelsInfo.samplers : ["dpmpp_2m", "euler", "euler_ancestral"]).map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-            <div className="control">
-              <label className="field-label">Scheduler</label>
-              <select value={scheduler} onChange={(e) => setScheduler(e.target.value)}>
-                {(modelsInfo?.schedulers?.length ? modelsInfo.schedulers : ["karras", "normal", "simple"]).map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <label className="field-label">Seed (optional)</label>
-          <div className="inline-input-btn">
-            <input
-              type="text"
-              value={seed}
-              onChange={(e) => setSeed(e.target.value.replace(/[^\d]/g, ""))}
-              placeholder="Random"
-            />
-            <button type="button" className="btn-secondary btn-sm" onClick={() => setSeed("")} title="Random seed">
-              <Shuffle size={14} />
+          <div style={{ marginTop: 12, borderTop: "1px solid var(--border-glass)", paddingTop: 6 }}>
+            <button
+              type="button"
+              className="collapsible-header"
+              onClick={() => setAdvancedOpen((o) => !o)}
+              aria-expanded={advancedOpen}
+            >
+              <span>Advanced Settings</span>
+              {advancedOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             </button>
+
+            {advancedOpen && (
+              <div style={{ paddingTop: 4 }}>
+                <div className="controls-row-3">
+                  <div className="control">
+                    <label className="field-label">Steps</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={80}
+                      value={steps}
+                      onChange={(e) => setSteps(Number(e.target.value) || 24)}
+                    />
+                  </div>
+                  <div className="control">
+                    <label className="field-label">CFG</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      step={0.5}
+                      value={cfg}
+                      onChange={(e) => setCfg(Number(e.target.value) || 7)}
+                    />
+                  </div>
+                  <div className="control">
+                    <label className="field-label">Batch</label>
+                    <select
+                      value={batchSize}
+                      onChange={(e) => setBatchSize(Number(e.target.value) || 1)}
+                    >
+                      {[1, 2, 3, 4].map((b) => (
+                        <option key={b} value={b}>{b}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="controls-row">
+                  <div className="control">
+                    <label className="field-label">Sampler</label>
+                    <select value={samplerName} onChange={(e) => setSamplerName(e.target.value)}>
+                      {(modelsInfo?.samplers?.length
+                        ? modelsInfo.samplers
+                        : ["dpmpp_2m", "euler", "euler_ancestral"]
+                      ).map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="control">
+                    <label className="field-label">Scheduler</label>
+                    <select value={scheduler} onChange={(e) => setScheduler(e.target.value)}>
+                      {(modelsInfo?.schedulers?.length
+                        ? modelsInfo.schedulers
+                        : ["karras", "normal", "simple"]
+                      ).map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <label className="field-label">Seed (optional)</label>
+                <div className="inline-input-btn">
+                  <input
+                    type="text"
+                    value={seed}
+                    onChange={(e) => setSeed(e.target.value.replace(/[^\d]/g, ""))}
+                    placeholder="Random"
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => setSeed("")}
+                    title="Random seed"
+                  >
+                    <Shuffle size={14} />
+                  </button>
+                </div>
+
+                {!variationSource && (
+                  <label className="checkbox-row" style={{ marginTop: 10 }}>
+                    <input
+                      type="checkbox"
+                      checked={highresRefine}
+                      onChange={(e) => setHighresRefine(e.target.checked)}
+                    />
+                    <span>
+                      2-Pass High-Res Refine ({refineScale.toFixed(2)}× upscale)
+                    </span>
+                  </label>
+                )}
+
+                {workflows.length > 1 && (
+                  <>
+                    <label className="field-label">Workflow</label>
+                    <select value={workflow} onChange={(e) => setWorkflow(e.target.value)}>
+                      {workflows.map((w) => (
+                        <option key={w} value={w}>{w}</option>
+                      ))}
+                    </select>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
             <button
               className="generate-btn"
-              style={{ marginTop: 0, flex: 1 }}
+              style={{ flex: 1 }}
               disabled={busy || !prompt.trim() || !checkpoint || !comfy.connected || isCompatBlocked}
               onClick={handleGenerate}
             >
               {busy ? <RefreshCw size={17} className="spin" /> : <Sparkles size={17} />}
-              {busy ? "Generating..." : variationSource ? "Generate Variation" : "Generate Image"}
+              {busy
+                ? `Generating (${elapsedSec}s)...`
+                : variationSource
+                ? "Generate Variation"
+                : "Generate Image"}
             </button>
             {busy && (
               <button className="btn-danger" onClick={handleCancel} title="Cancel generation">
@@ -694,6 +705,155 @@ export function GeneratePage({
           </div>
         </div>
       </aside>
+
+      {/* Centre: Main Image Workspace */}
+      <section className="generate-canvas-col">
+        {variationSource && (
+          <div className="source-banner">
+            <img src={apiUrl(variationSource.image_url)} alt="Variation source" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <b style={{ fontSize: 12.5, display: "block" }}>
+                Generating variation from Gallery image
+              </b>
+              <small className="muted">
+                Uses image-to-image with denoise {variationDenoise.toFixed(2)}.
+              </small>
+            </div>
+            <button className="btn-secondary btn-sm" onClick={() => setVariationSource(null)}>
+              <X size={13} /> Clear
+            </button>
+          </div>
+        )}
+
+        <div className="panel" style={{ marginBottom: 0 }}>
+          <div className="panel-heading">
+            <div>
+              <span className="step">Canvas</span>
+              <h3>Artwork Preview</h3>
+            </div>
+            {currentGalleryItem && <span className="badge completed">Saved to Gallery</span>}
+          </div>
+
+          {currentImageUrl ? (
+            <>
+              <div className={`canvas-stage ${zoomed ? "zoomed" : ""}`}>
+                <img
+                  className="canvas-artwork"
+                  src={currentImageUrl}
+                  alt="Generated artwork"
+                  onClick={() => setZoomed((z) => !z)}
+                  title={zoomed ? "Click to fit to screen" : "Click to zoom"}
+                />
+              </div>
+
+              <div className="canvas-toolbar">
+                <div className="image-actions">
+                  <button
+                    className="btn-primary btn-sm"
+                    onClick={() =>
+                      downloadUrl(currentImageUrl, currentFilename || "localai-image.png")
+                    }
+                  >
+                    <Download size={14} /> Download
+                  </button>
+                  <button
+                    className="btn-secondary btn-sm"
+                    onClick={() => setZoomed((z) => !z)}
+                  >
+                    {zoomed ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                    {zoomed ? "Fit" : "Zoom"}
+                  </button>
+                  {currentGalleryItem && (
+                    <>
+                      <button
+                        className="btn-secondary btn-sm"
+                        onClick={() => toggleFavorite(currentGalleryItem.id)}
+                      >
+                        <Heart
+                          size={14}
+                          fill={isFavorite(currentGalleryItem.id) ? "var(--accent-pink)" : "none"}
+                          color={isFavorite(currentGalleryItem.id) ? "var(--accent-pink)" : "currentColor"}
+                        />
+                        {isFavorite(currentGalleryItem.id) ? "Favourited" : "Favourite"}
+                      </button>
+                      <button
+                        className="btn-secondary btn-sm"
+                        onClick={() => onEditImage(currentGalleryItem)}
+                      >
+                        <Wand2 size={14} /> Edit
+                      </button>
+                      <button
+                        className="btn-secondary btn-sm"
+                        onClick={() => setVariationSource(currentGalleryItem)}
+                      >
+                        <Repeat2 size={14} /> Variation
+                      </button>
+                      <button
+                        className="btn-secondary btn-sm"
+                        onClick={() => onOpenViewer(currentGalleryItem)}
+                      >
+                        <ExternalLink size={14} /> Details
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {batchEntries.length > 1 && (
+                <div style={{ marginTop: 14 }}>
+                  <span className="eyebrow">Current Batch ({batchEntries.length})</span>
+                  <div className="batch-strip" style={{ marginTop: 6 }}>
+                    {batchEntries.map((entry, idx) => (
+                      <button
+                        key={entry.filename + idx}
+                        className={`batch-thumb ${idx === activeIdx ? "active" : ""}`}
+                        onClick={() => {
+                          setActiveIdx(idx);
+                          setZoomed(false);
+                        }}
+                        title={`Batch image ${idx + 1}`}
+                      >
+                        <img src={entry.imageUrl} alt={`Batch ${idx + 1}`} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="preview-empty" style={{ minHeight: 440 }}>
+              <div className="preview-icon">
+                {busy ? <RefreshCw size={28} className="spin" /> : <ImagePlus size={28} />}
+              </div>
+              <b>{busy ? `Rendering locally (${elapsedSec}s)...` : "Your canvas is ready"}</b>
+              <p>
+                {busy
+                  ? "ComfyUI is generating your artwork. You can cancel anytime without losing your prompt."
+                  : "Pick a checkpoint, optionally stack LoRAs, describe your scene, and click Generate Image."}
+              </p>
+            </div>
+          )}
+
+          <div
+            className={`status-message ${
+              statusKind === "error" ? "error" : statusKind === "success" ? "success" : ""
+            }`}
+          >
+            {busy ? (
+              <RefreshCw size={15} className="spin" />
+            ) : statusKind === "error" ? (
+              <AlertCircle size={15} />
+            ) : (
+              <CheckCircle2 size={15} />
+            )}
+            <span>{statusMessage}</span>
+          </div>
+        </div>
+      </section>
     </div>
   );
+}
+
+function resRefineScale(val: number | undefined): val is number {
+  return typeof val === "number" && Number.isFinite(val);
 }

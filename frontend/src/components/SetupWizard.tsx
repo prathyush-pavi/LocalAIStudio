@@ -82,14 +82,14 @@ export function SetupWizard({ onClose, onCompleted }: SetupWizardProps) {
               </div>
             </div>
 
-            <div className="panel" style={{ padding: 14, background: "#0f0e16" }}>
+            <div className="panel" style={{ padding: 14, background: "var(--surface-input)" }}>
               {report.checks.map((chk) => (
                 <div key={chk.id} className="list-row" style={{ padding: "9px 0" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                     {chk.ok ? (
-                      <CheckCircle2 size={16} color="#63d6a1" />
+                      <CheckCircle2 size={16} color="var(--accent-mint)" />
                     ) : (
-                      <AlertCircle size={16} color="#f0bf5f" />
+                      <AlertCircle size={16} color="var(--accent-amber)" />
                     )}
                     <div>
                       <b style={{ display: "block", fontSize: 12.5 }}>{chk.label}</b>

@@ -55,10 +55,10 @@ export function CharacterSelect({
                   width: 40,
                   height: 40,
                   borderRadius: 7,
-                  background: "#231d36",
+                  background: "var(--surface-pill)",
                   display: "grid",
                   placeItems: "center",
-                  color: "#b49aff",
+                  color: "var(--accent-violet)",
                 }}
               >
                 <UserRound size={18} />

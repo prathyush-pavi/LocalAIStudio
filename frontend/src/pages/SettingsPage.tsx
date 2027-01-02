@@ -260,7 +260,7 @@ export function SettingsPage({
           <section className="panel">
             <div className="panel-heading">
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <KeyRound size={16} color="#b49aff" />
+                <KeyRound size={16} color="var(--accent-violet)" />
                 <h3>API Tokens (Local Only)</h3>
               </div>
               <div style={{ display: "flex", gap: 6 }}>
@@ -282,7 +282,6 @@ export function SettingsPage({
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="Paste Civitai API token..."
-                style={{ width: "100%", background: "#0e0d15", border: "1px solid #353243", borderRadius: 8, color: "#e9e6f1", padding: "10px 12px" }}
               />
               <button className="btn-primary btn-sm" onClick={handleSaveToken}>
                 <ShieldCheck size={14} /> Save
@@ -295,7 +294,6 @@ export function SettingsPage({
                 value={hfTokenInput}
                 onChange={(e) => setHfTokenInput(e.target.value)}
                 placeholder="Paste hf_... access token..."
-                style={{ width: "100%", background: "#0e0d15", border: "1px solid #353243", borderRadius: 8, color: "#e9e6f1", padding: "10px 12px" }}
               />
               <button className="btn-primary btn-sm" onClick={handleSaveHfToken}>
                 <ShieldCheck size={14} /> Save

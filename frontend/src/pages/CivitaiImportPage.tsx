@@ -439,7 +439,7 @@ export function CivitaiImportPage({
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {downloads.map((dl) => (
-              <div key={dl.id} style={{ background: "#0f0e16", border: "1px solid #2b283a", borderRadius: 10, padding: 13 }}>
+              <div key={dl.id} style={{ background: "var(--surface-input)", border: "1px solid var(--border-glass)", borderRadius: 14, padding: 13 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                   <div>
                     <b style={{ display: "block", fontSize: 13 }}>{dl.model_name}</b>
@@ -471,11 +471,11 @@ export function CivitaiImportPage({
                     {dl.status === "downloading" && dl.speed_bps > 0 ? ` · ${formatBytes(dl.speed_bps)}/s` : ""}
                   </span>
                   {dl.hash_verified === true && (
-                    <span style={{ color: "#7ae2b1", display: "inline-flex", gap: 4, alignItems: "center" }}>
+                    <span style={{ color: "var(--accent-mint)", display: "inline-flex", gap: 4, alignItems: "center" }}>
                       <CheckCircle2 size={12} /> SHA256 verified
                     </span>
                   )}
-                  {dl.error && <span style={{ color: "#ff9c9c" }}>{dl.error}</span>}
+                  {dl.error && <span style={{ color: "var(--accent-rose)" }}>{dl.error}</span>}
                 </div>
               </div>
             ))}

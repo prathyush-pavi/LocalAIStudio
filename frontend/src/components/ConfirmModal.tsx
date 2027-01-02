@@ -28,7 +28,7 @@ export function ConfirmModal({
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-            <AlertTriangle size={18} color="#ef7777" />
+            <AlertTriangle size={18} color="var(--accent-rose)" />
             <h3>{title}</h3>
           </div>
           <button className="btn-secondary btn-sm" onClick={onCancel} aria-label="Close">

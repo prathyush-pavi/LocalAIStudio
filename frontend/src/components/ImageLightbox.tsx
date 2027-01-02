@@ -55,7 +55,7 @@ export function ImageLightbox({
                 style={{
                   fontSize: 12.5,
                   lineHeight: 1.55,
-                  color: "#e6e2f2",
+                  color: "var(--text-primary)",
                   margin: "6px 0 0",
                   maxHeight: 140,
                   overflowY: "auto",
@@ -77,7 +77,7 @@ export function ImageLightbox({
               </div>
             )}
 
-            <div style={{ borderTop: "1px solid #292638", paddingTop: 10 }}>
+            <div style={{ borderTop: "1px solid var(--border-glass)", paddingTop: 10 }}>
               {item.checkpoint_name && (
                 <div className="connection-row">
                   <span>Checkpoint</span>

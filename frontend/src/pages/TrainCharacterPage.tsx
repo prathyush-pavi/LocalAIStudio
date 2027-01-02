@@ -564,7 +564,7 @@ export function TrainCharacterPage({
           {files.length > 0 && (
             <div className="prompt-hint">
               Estimated total training steps:{" "}
-              <b style={{ color: "#d5c7ff" }}>
+              <b style={{ color: "var(--accent-violet)" }}>
                 {(files.length * repeats * epochs).toLocaleString()}
               </b>
             </div>
