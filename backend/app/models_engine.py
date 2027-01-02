@@ -7,23 +7,72 @@ from pathlib import Path
 from typing import Any
 
 
-SUPPORTED_FAMILIES = ("sd15", "sdxl", "pony", "illustrious", "flux", "unknown")
+SUPPORTED_FAMILIES = (
+    "sd15",
+    "sdxl",
+    "pony",
+    "illustrious",
+    "anima",
+    "flux_schnell",
+    "flux_dev",
+    "flux",
+    "unknown",
+)
 
-# Only model families with verified ComfyUI CheckpointLoaderSimple workflows are enabled.
-WORKFLOW_ENABLED_FAMILIES = {"sd15", "sdxl", "pony", "illustrious"}
+# Model families with integrated ComfyUI workflow builders.
+WORKFLOW_ENABLED_FAMILIES = {
+    "sd15",
+    "sdxl",
+    "pony",
+    "illustrious",
+    "anima",
+    "flux_schnell",
+    "flux_dev",
+    "flux",
+}
 
 FAMILY_LABELS: dict[str, str] = {
     "sd15": "SD 1.5",
     "sdxl": "SDXL",
     "pony": "Pony (SDXL)",
     "illustrious": "Illustrious (SDXL)",
-    "flux": "Flux",
+    "anima": "Anima Base 1.0",
+    "flux_schnell": "FLUX.1 Schnell",
+    "flux_dev": "FLUX.1 Dev",
+    "flux": "FLUX.1",
     "unknown": "Unknown",
+}
+
+MODEL_TYPES = (
+    "checkpoint",
+    "diffusion_model",
+    "lora",
+    "vae",
+    "text_encoder",
+    "controlnet",
+    "ipadapter",
+    "upscaler",
+    "embedding",
+    "other",
+)
+
+MODEL_TYPE_LABELS: dict[str, str] = {
+    "checkpoint": "Checkpoint",
+    "diffusion_model": "Diffusion Model",
+    "lora": "LoRA",
+    "vae": "VAE",
+    "text_encoder": "Text Encoder",
+    "controlnet": "ControlNet",
+    "ipadapter": "IP-Adapter / CLIP Vision",
+    "upscaler": "Upscaler",
+    "embedding": "Embedding",
+    "other": "Supporting Component",
 }
 
 # SDXL-based families share the SDXL UNet/dual-CLIP architecture; Pony/Illustrious
 # still emit warnings when cross-combined with generic SDXL checkpoints.
 _SDXL_GROUP = {"sdxl", "pony", "illustrious"}
+_FLUX_GROUP = {"flux", "flux_schnell", "flux_dev"}
 
 FAMILY_RECOMMENDATIONS: dict[str, dict[str, Any]] = {
     "sd15": {
@@ -96,17 +145,64 @@ FAMILY_RECOMMENDATIONS: dict[str, dict[str, Any]] = {
             {"label": "Mobile 9:16 (720×1280)", "width": 720, "height": 1280, "kind": "wallpaper_9_16"},
         ],
     },
-    "flux": {
+    "anima": {
         "native_res": (1024, 1024),
-        "recommended_steps": 20,
-        "recommended_cfg": 3.5,
+        "recommended_steps": 30,
+        "recommended_cfg": 4.5,
+        "recommended_sampler": "er_sde",
+        "recommended_scheduler": "simple",
+        "recommended_lora_strength": 0.8,
+        "max_recommended_pixels": 1344 * 1024,
+        "vram_note": "Anima 2B Cosmos-based model. Requires Qwen3 0.6B text encoder + Qwen Image VAE. Fits 6 GB VRAM in --lowvram mode.",
+        "resolutions": [
+            {"label": "Square 1024×1024", "width": 1024, "height": 1024, "kind": "square"},
+            {"label": "Portrait 832×1216", "width": 832, "height": 1216, "kind": "portrait"},
+            {"label": "Tall 768×1344", "width": 768, "height": 1344, "kind": "portrait"},
+            {"label": "Landscape 1344×768", "width": 1344, "height": 768, "kind": "landscape"},
+        ],
+    },
+    "flux_schnell": {
+        "native_res": (1024, 1024),
+        "recommended_steps": 4,
+        "recommended_cfg": 1.0,
         "recommended_sampler": "euler",
         "recommended_scheduler": "simple",
         "recommended_lora_strength": 0.8,
-        "max_recommended_pixels": 1280 * 1024,
-        "vram_note": "Flux workflow is not yet enabled (exceeds 6 GB VRAM without quantized GGUF/FP8 loader).",
+        "max_recommended_pixels": 1024 * 1024,
+        "vram_note": "FLUX.1 Schnell (Apache 2.0). On 6 GB VRAM, requires quantized GGUF (Q4_K_S) or FP8 + CPU offload + DualCLIP (clip_l + t5xxl_fp8) + ae.safetensors.",
         "resolutions": [
             {"label": "Square 1024×1024", "width": 1024, "height": 1024, "kind": "square"},
+            {"label": "Draft 768×768", "width": 768, "height": 768, "kind": "square"},
+            {"label": "Portrait 832×1216", "width": 832, "height": 1216, "kind": "portrait"},
+        ],
+    },
+    "flux_dev": {
+        "native_res": (1024, 1024),
+        "recommended_steps": 20,
+        "recommended_cfg": 1.0,
+        "recommended_sampler": "euler",
+        "recommended_scheduler": "simple",
+        "recommended_lora_strength": 0.8,
+        "max_recommended_pixels": 1024 * 1024,
+        "vram_note": "FLUX.1 Dev (Non-commercial license). On 6 GB VRAM, requires quantized GGUF (Q4_K_S) or FP8 + CPU offload + DualCLIP (clip_l + t5xxl_fp8) + ae.safetensors.",
+        "resolutions": [
+            {"label": "Square 1024×1024", "width": 1024, "height": 1024, "kind": "square"},
+            {"label": "Draft 768×768", "width": 768, "height": 768, "kind": "square"},
+            {"label": "Portrait 832×1216", "width": 832, "height": 1216, "kind": "portrait"},
+        ],
+    },
+    "flux": {
+        "native_res": (1024, 1024),
+        "recommended_steps": 20,
+        "recommended_cfg": 1.0,
+        "recommended_sampler": "euler",
+        "recommended_scheduler": "simple",
+        "recommended_lora_strength": 0.8,
+        "max_recommended_pixels": 1024 * 1024,
+        "vram_note": "FLUX.1 requires DualCLIP (clip_l + t5xxl) and ae.safetensors VAE. Use Q4_K_S GGUF or FP8 with CPU offloading on 6 GB VRAM.",
+        "resolutions": [
+            {"label": "Square 1024×1024", "width": 1024, "height": 1024, "kind": "square"},
+            {"label": "Draft 768×768", "width": 768, "height": 768, "kind": "square"},
         ],
     },
     "unknown": {
@@ -353,13 +449,40 @@ def read_safetensors_header(file_path: Path) -> tuple[dict[str, Any], list[str],
         return {}, [], f"Could not read SafeTensors header: {exc}"
 
 
+def read_gguf_header(file_path: Path) -> tuple[dict[str, Any], str | None]:
+    """Verify GGUF magic bytes and version without loading model weights."""
+    try:
+        file_size = file_path.stat().st_size
+        if file_size < 24:
+            return {}, "File is too small to be a valid GGUF model."
+        with open(file_path, "rb") as f:
+            magic = f.read(4)
+            if magic != b"GGUF":
+                return {}, "Invalid GGUF magic header."
+            version, tensor_count, kv_count = struct.unpack("<IQQ", f.read(20))
+        return {
+            "format": "gguf",
+            "gguf_version": version,
+            "tensor_count": tensor_count,
+            "kv_count": kv_count,
+        }, None
+    except Exception as exc:
+        return {}, f"Could not read GGUF header: {exc}"
+
+
 def _classify_from_text(text: str) -> str | None:
     t = text.lower()
+    if "anima" in t or "qwen_3" in t or "qwen3" in t or "qwen_image" in t:
+        return "anima"
     if "illustrious" in t:
         return "illustrious"
     if "pony" in t or "pdxl" in t:
         return "pony"
     if "flux" in t:
+        if "schnell" in t:
+            return "flux_schnell"
+        if "dev" in t:
+            return "flux_dev"
         return "flux"
     if "sdxl" in t or "stable-diffusion-xl" in t or "sd_xl" in t:
         return "sdxl"
@@ -368,12 +491,41 @@ def _classify_from_text(text: str) -> str | None:
     return None
 
 
+def _detect_component_type(tensor_keys: list[str], fallback_type: str, filename: str) -> str:
+    """Infer component type from SafeTensors keys when available."""
+    if not tensor_keys:
+        return fallback_type
+    sample = tensor_keys[:150]
+    joined = " ".join(sample)
+
+    if any(k.startswith("lora_") or ".lora_up." in k or ".lora_down." in k or ".lora_A." in k for k in sample):
+        return "lora"
+    if any("control_model." in k or "controlnet" in k for k in sample):
+        return "controlnet"
+    if any(k.startswith("model.embed_tokens.") or k.startswith("text_model.") or k.startswith("encoder.block.") for k in sample):
+        if not any(k.startswith("model.diffusion_model.") for k in sample):
+            return "text_encoder"
+    if any(k.startswith("decoder.conv_out") or k.startswith("encoder.conv_in") for k in sample):
+        if not any("diffusion_model" in k or "double_blocks" in k for k in sample):
+            return "vae"
+    if any("double_blocks." in k or "single_blocks." in k or "x_embedder." in k for k in sample):
+        if not any("conditioner." in k or "first_stage_model." in k for k in sample):
+            return "diffusion_model"
+    if any(k.startswith("model.diffusion_model.") or k.startswith("cond_stage_model.") or k.startswith("conditioner.") for k in sample):
+        return "checkpoint"
+    if "conv_first" in joined and ("rrdb" in joined.lower() or "body." in joined):
+        return "upscaler"
+    if "vae" in filename.lower() and fallback_type == "vae":
+        return "vae"
+    return fallback_type
+
+
 def inspect_model_file(
     file_path: Path,
     model_type: str,
     manual_family: str | None = None,
 ) -> dict[str, Any]:
-    """Inspect a checkpoint or LoRA file and detect family, validity, and metadata."""
+    """Inspect a model file and detect family, component type, validity, and metadata."""
     ext = file_path.suffix.lower()
     size_bytes = file_path.stat().st_size if file_path.is_file() else 0
     valid = file_path.is_file() and size_bytes > 0
@@ -387,8 +539,12 @@ def inspect_model_file(
         metadata, tensor_keys, error = read_safetensors_header(file_path)
         if error:
             valid = False
-    elif ext in {".ckpt", ".pt", ".pth"}:
-        # Legacy pickle formats are detected without unpickling/executing them.
+    elif ext == ".gguf":
+        metadata, error = read_gguf_header(file_path)
+        if error:
+            valid = False
+    elif ext in {".ckpt", ".pt", ".pth", ".bin"}:
+        # Legacy pickle/binary formats are inspected by filename/directory without unpickling.
         metadata = {}
         tensor_keys = []
     else:
@@ -396,10 +552,13 @@ def inspect_model_file(
         error = f"Unsupported model format: {ext}"
 
     detected_family = "unknown"
+    detected_type = model_type
     confidence = "low"
     evidence = "No metadata found."
 
     if valid:
+        detected_type = _detect_component_type(tensor_keys, model_type, file_path.name)
+
         # 1. Authoritative metadata fields (Kohya / modelspec)
         meta_blob = " ".join(
             str(metadata.get(k, ""))
@@ -422,15 +581,22 @@ def inspect_model_file(
         if detected_family == "unknown" and tensor_keys:
             joined_sample = " ".join(tensor_keys[:120])
             has_flux = any("double_blocks" in k or "single_blocks" in k for k in tensor_keys)
+            has_cosmos_anima = any("x_embedder." in k and "adaLN_modulation" in joined_sample for k in tensor_keys) or any("llm_adapter" in k for k in tensor_keys)
+            has_qwen_te = any("model.embed_tokens.weight" in k for k in tensor_keys) and any("layers.0.self_attn" in k for k in tensor_keys)
             has_sdxl_cond = any(k.startswith("conditioner.embedders.") for k in tensor_keys)
             has_sdxl_lora = any("lora_te2_" in k or "lora_te1_" in k for k in tensor_keys)
             has_sd15_cond = any(k.startswith("cond_stage_model.") for k in tensor_keys)
             has_sd15_lora = any("lora_unet_" in k or "lora_te_" in k for k in tensor_keys)
 
-            if has_flux:
-                detected_family = "flux"
+            if has_cosmos_anima or has_qwen_te:
+                detected_family = "anima"
+                confidence = "high" if "anima" in file_path.stem.lower() or "qwen" in file_path.stem.lower() else "medium"
+                evidence = "Tensor structure matches Anima / Qwen3 Cosmos architecture."
+            elif has_flux:
+                from_name = _classify_from_text(file_path.stem)
+                detected_family = from_name if from_name in _FLUX_GROUP else "flux"
                 confidence = "high"
-                evidence = "Tensor structure matches Flux (double/single blocks)."
+                evidence = "Tensor structure matches FLUX.1 (double/single blocks)."
             elif has_sdxl_cond or has_sdxl_lora:
                 detected_family = "sdxl"
                 confidence = "high"
@@ -468,6 +634,7 @@ def inspect_model_file(
     return {
         "filename": file_path.name,
         "model_type": model_type,
+        "detected_type": detected_type,
         "format": ext.lstrip("."),
         "size_bytes": size_bytes,
         "path": str(file_path),
@@ -525,6 +692,9 @@ def check_compatibility(
             warnings.append(message)
         elif ckpt_family == lora_family:
             status = "compatible"
+        elif ckpt_family in _FLUX_GROUP and lora_family in _FLUX_GROUP:
+            status = "compatible"
+            message = f"{FAMILY_LABELS[lora_family]} LoRA is compatible with {FAMILY_LABELS[ckpt_family]}."
         elif ckpt_family in _SDXL_GROUP and lora_family in _SDXL_GROUP:
             status = "warning"
             message = (
@@ -763,5 +933,566 @@ def build_edit_workflow(
         "sampler_name": workflow["76"]["inputs"].get("sampler_name"),
         "scheduler": workflow["76"]["inputs"].get("scheduler"),
         "seed": used_seed,
+    }
+    return workflow, meta
+
+
+# ---------------------------------------------------------
+# MULTI-ARCHITECTURE BLUEPRINTS & WORKFLOW BUILDERS
+# ---------------------------------------------------------
+
+ARCHITECTURE_BLUEPRINTS: dict[str, dict[str, Any]] = {
+    "sd15": {
+        "id": "sd15",
+        "name": "Stable Diffusion 1.5",
+        "family": "sd15",
+        "description": "Fast, lightweight 512×512 architecture. Ideal for 6 GB VRAM and existing character LoRAs.",
+        "vram_estimate_gb": 3.5,
+        "ram_estimate_gb": 8.0,
+        "low_vram_supported": True,
+        "quantization_required": False,
+        "required_nodes": ["CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage"],
+        "components": [
+            {
+                "role": "checkpoint",
+                "label": "SD 1.5 Checkpoint",
+                "model_type": "checkpoint",
+                "required": True,
+                "default_filename": "v1-5-pruned-emaonly.safetensors",
+                "accepted_patterns": ["v1-5", "sd15", "realistic", "dreamshaper", "anything", "counterfeit"],
+                "size_bytes": 2132625894,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/runwayml/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors?download=true",
+            }
+        ],
+    },
+    "sdxl": {
+        "id": "sdxl",
+        "name": "Stable Diffusion XL (SDXL)",
+        "family": "sdxl",
+        "description": "High-resolution 1024×1024 dual-CLIP checkpoint architecture. Runs in --lowvram mode on 6 GB VRAM.",
+        "vram_estimate_gb": 5.8,
+        "ram_estimate_gb": 12.0,
+        "low_vram_supported": True,
+        "quantization_required": False,
+        "required_nodes": ["CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage"],
+        "components": [
+            {
+                "role": "checkpoint",
+                "label": "SDXL Base / Fine-Tune Checkpoint",
+                "model_type": "checkpoint",
+                "required": True,
+                "default_filename": "sd_xl_base_1.0.safetensors",
+                "accepted_patterns": ["sdxl", "xl", "juggernaut", "pony", "illustrious"],
+                "size_bytes": 6938078334,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors?download=true",
+            }
+        ],
+    },
+    "anima": {
+        "id": "anima",
+        "name": "Anima Base 1.0",
+        "family": "anima",
+        "description": "2B Cosmos-Predict2 anime/illustration architecture using split UNet, Qwen3 0.6B text encoder, and Qwen Image VAE.",
+        "vram_estimate_gb": 5.6,
+        "ram_estimate_gb": 14.0,
+        "low_vram_supported": True,
+        "quantization_required": False,
+        "required_nodes": ["UNETLoader", "CLIPLoader", "VAELoader", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage"],
+        "components": [
+            {
+                "role": "diffusion_model",
+                "label": "Anima Base 1.0 Diffusion Model",
+                "model_type": "diffusion_model",
+                "required": True,
+                "default_filename": "anima-base-v1.0.safetensors",
+                "accepted_patterns": ["anima"],
+                "size_bytes": 4190000000,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/circlestone-labs/Anima/resolve/main/split_files/diffusion_models/anima-base.safetensors?download=true",
+            },
+            {
+                "role": "text_encoder",
+                "label": "Qwen3 0.6B Text Encoder",
+                "model_type": "text_encoder",
+                "required": True,
+                "default_filename": "qwen_3_06b_base.safetensors",
+                "accepted_patterns": ["qwen_3", "qwen3"],
+                "size_bytes": 1190000000,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_3_06b_base.safetensors?download=true",
+            },
+            {
+                "role": "vae",
+                "label": "Qwen Image VAE",
+                "model_type": "vae",
+                "required": True,
+                "default_filename": "qwen_image_vae.safetensors",
+                "accepted_patterns": ["qwen_image_vae", "wan_2.1_vae"],
+                "size_bytes": 254000000,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors?download=true",
+            },
+        ],
+    },
+    "flux_schnell": {
+        "id": "flux_schnell",
+        "name": "FLUX.1 Schnell (Low-VRAM Quantized)",
+        "family": "flux_schnell",
+        "description": "Fast 4-step Apache 2.0 FLUX.1 architecture. Uses Q4_K_S GGUF (requires ComfyUI-GGUF) or FP8 + DualCLIP + ae.safetensors.",
+        "vram_estimate_gb": 5.9,
+        "ram_estimate_gb": 15.0,
+        "low_vram_supported": True,
+        "quantization_required": True,
+        "required_nodes": ["DualCLIPLoader", "VAELoader", "FluxGuidance", "KSampler", "VAEDecode", "SaveImage"],
+        "components": [
+            {
+                "role": "diffusion_model",
+                "label": "FLUX.1 Schnell GGUF (Q4_K_S)",
+                "model_type": "unet",
+                "required": True,
+                "default_filename": "flux1-schnell-Q4_K_S.gguf",
+                "accepted_patterns": ["flux1-schnell", "flux-schnell", "schnell"],
+                "size_bytes": 6800000000,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/city96/FLUX.1-schnell-gguf/resolve/main/flux1-schnell-Q4_K_S.gguf?download=true",
+            },
+            {
+                "role": "text_encoder_1",
+                "label": "CLIP-L Text Encoder",
+                "model_type": "text_encoder",
+                "required": True,
+                "default_filename": "clip_l.safetensors",
+                "accepted_patterns": ["clip_l"],
+                "size_bytes": 246144152,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors?download=true",
+            },
+            {
+                "role": "text_encoder_2",
+                "label": "T5-XXL FP8 Text Encoder",
+                "model_type": "text_encoder",
+                "required": True,
+                "default_filename": "t5xxl_fp8_e4m3fn.safetensors",
+                "accepted_patterns": ["t5xxl_fp8", "t5-v1_1-xxl"],
+                "size_bytes": 4890000000,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn.safetensors?download=true",
+            },
+            {
+                "role": "vae",
+                "label": "FLUX.1 VAE (ae.safetensors)",
+                "model_type": "vae",
+                "required": True,
+                "default_filename": "ae.safetensors",
+                "accepted_patterns": ["ae.safetensors"],
+                "size_bytes": 335304388,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell/resolve/main/ae.safetensors?download=true",
+            },
+        ],
+    },
+    "flux_dev": {
+        "id": "flux_dev",
+        "name": "FLUX.1 Dev (Low-VRAM Quantized)",
+        "family": "flux_dev",
+        "description": "High-detail 20-step FLUX.1 Dev (non-commercial license; requires HF token for gated files). Uses Q4_K_S GGUF + DualCLIP + ae.safetensors.",
+        "vram_estimate_gb": 5.9,
+        "ram_estimate_gb": 15.0,
+        "low_vram_supported": True,
+        "quantization_required": True,
+        "requires_hf_token": True,
+        "required_nodes": ["DualCLIPLoader", "VAELoader", "FluxGuidance", "KSampler", "VAEDecode", "SaveImage"],
+        "components": [
+            {
+                "role": "diffusion_model",
+                "label": "FLUX.1 Dev GGUF (Q4_K_S)",
+                "model_type": "unet",
+                "required": True,
+                "default_filename": "flux1-dev-Q4_K_S.gguf",
+                "accepted_patterns": ["flux1-dev", "flux-dev"],
+                "size_bytes": 6800000000,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/city96/FLUX.1-dev-gguf/resolve/main/flux1-dev-Q4_K_S.gguf?download=true",
+            },
+            {
+                "role": "text_encoder_1",
+                "label": "CLIP-L Text Encoder",
+                "model_type": "text_encoder",
+                "required": True,
+                "default_filename": "clip_l.safetensors",
+                "accepted_patterns": ["clip_l"],
+                "size_bytes": 246144152,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors?download=true",
+            },
+            {
+                "role": "text_encoder_2",
+                "label": "T5-XXL FP8 Text Encoder",
+                "model_type": "text_encoder",
+                "required": True,
+                "default_filename": "t5xxl_fp8_e4m3fn.safetensors",
+                "accepted_patterns": ["t5xxl_fp8", "t5-v1_1-xxl"],
+                "size_bytes": 4890000000,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn.safetensors?download=true",
+            },
+            {
+                "role": "vae",
+                "label": "FLUX.1 VAE (ae.safetensors)",
+                "model_type": "vae",
+                "required": True,
+                "default_filename": "ae.safetensors",
+                "accepted_patterns": ["ae.safetensors"],
+                "size_bytes": 335304388,
+                "source": "huggingface",
+                "download_url": "https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/ae.safetensors?download=true",
+            },
+        ],
+    },
+}
+
+
+def _find_matching_component(
+    dirs: list[Path],
+    default_filename: str,
+    patterns: list[str],
+) -> Path | None:
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        exact = d / default_filename
+        if exact.is_file() and exact.stat().st_size > 0:
+            return exact
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for f in sorted(d.iterdir()):
+            if f.is_file() and f.suffix.lower() in {".safetensors", ".gguf", ".ckpt", ".pt", ".pth"}:
+                low = f.name.lower()
+                if any(pat in low for pat in patterns):
+                    return f
+    return None
+
+
+def get_architecture_blueprints(model_dirs: dict[str, Path]) -> list[dict[str, Any]]:
+    """Evaluate installed vs missing components for every supported architecture."""
+    results: list[dict[str, Any]] = []
+    for arch_id, bp in ARCHITECTURE_BLUEPRINTS.items():
+        comp_statuses: list[dict[str, Any]] = []
+        missing_bytes = 0
+        all_ready = True
+        for comp in bp["components"]:
+            mtype = comp["model_type"]
+            search_dirs = [model_dirs[mtype]] if mtype in model_dirs else []
+            if mtype == "text_encoder" and "clip" in model_dirs:
+                search_dirs.append(model_dirs["clip"])
+            if mtype == "unet" and "diffusion_model" in model_dirs:
+                search_dirs.append(model_dirs["diffusion_model"])
+            if mtype == "diffusion_model" and "unet" in model_dirs:
+                search_dirs.append(model_dirs["unet"])
+
+            found = _find_matching_component(
+                search_dirs, comp["default_filename"], comp.get("accepted_patterns", [])
+            )
+            installed = found is not None
+            if comp.get("required", True) and not installed:
+                all_ready = False
+                missing_bytes += int(comp.get("size_bytes") or 0)
+
+            comp_statuses.append({
+                **comp,
+                "installed": installed,
+                "installed_path": str(found) if found else None,
+                "installed_filename": found.name if found else None,
+            })
+
+        results.append({
+            **bp,
+            "ready": all_ready,
+            "missing_bytes": missing_bytes,
+            "components": comp_statuses,
+        })
+    return results
+
+
+def check_architecture_dependencies(
+    architecture: str,
+    model_dirs: dict[str, Path],
+    available_nodes: set[str] | None = None,
+) -> dict[str, Any]:
+    """Verify whether all required components and ComfyUI nodes for an architecture are present."""
+    bp = ARCHITECTURE_BLUEPRINTS.get(architecture)
+    if bp is None:
+        return {"ready": True, "missing_components": [], "missing_nodes": [], "resolved": {}}
+
+    missing_components: list[dict[str, Any]] = []
+    resolved: dict[str, str] = {}
+
+    for comp in bp["components"]:
+        mtype = comp["model_type"]
+        search_dirs = [model_dirs[mtype]] if mtype in model_dirs else []
+        if mtype == "text_encoder" and "clip" in model_dirs:
+            search_dirs.append(model_dirs["clip"])
+        if mtype in ("unet", "diffusion_model"):
+            for k in ("unet", "diffusion_model"):
+                if k in model_dirs and model_dirs[k] not in search_dirs:
+                    search_dirs.append(model_dirs[k])
+
+        found = _find_matching_component(
+            search_dirs, comp["default_filename"], comp.get("accepted_patterns", [])
+        )
+        if found:
+            resolved[comp["role"]] = found.name
+        elif comp.get("required", True):
+            missing_components.append(comp)
+
+    missing_nodes: list[str] = []
+    if available_nodes is not None:
+        for node_name in bp.get("required_nodes", []):
+            if node_name not in available_nodes:
+                missing_nodes.append(node_name)
+
+    return {
+        "ready": len(missing_components) == 0 and len(missing_nodes) == 0,
+        "missing_components": missing_components,
+        "missing_nodes": missing_nodes,
+        "resolved": resolved,
+    }
+
+
+def build_anima_workflow(
+    *,
+    unet_name: str,
+    clip_name: str,
+    vae_name: str,
+    prompt: str,
+    negative_prompt: str,
+    enabled_loras: list[dict[str, Any]],
+    width: int = 1024,
+    height: int = 1024,
+    steps: int = 30,
+    cfg: float = 4.5,
+    sampler_name: str = "er_sde",
+    scheduler: str = "simple",
+    seed: int | None = None,
+    batch_size: int = 1,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build official split-loader ComfyUI workflow for Anima Base 1.0."""
+    used_width = max(256, (int(width) // 8) * 8)
+    used_height = max(256, (int(height) // 8) * 8)
+    used_seed = int(seed) if seed and int(seed) > 0 else random.randint(1, 2**31 - 1)
+    used_batch = max(1, min(4, int(batch_size)))
+
+    workflow: dict[str, Any] = {
+        "70": {
+            "class_type": "UNETLoader",
+            "inputs": {"unet_name": unet_name, "weight_dtype": "default"},
+        },
+        "71": {
+            "class_type": "CLIPLoader",
+            "inputs": {"clip_name": clip_name, "type": "qwen_image"},
+        },
+        "72": {
+            "class_type": "VAELoader",
+            "inputs": {"vae_name": vae_name},
+        },
+        "73": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"text": prompt, "clip": ["71", 0]},
+        },
+        "74": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"text": negative_prompt, "clip": ["71", 0]},
+        },
+        "75": {
+            "class_type": "EmptyLatentImage",
+            "inputs": {"width": used_width, "height": used_height, "batch_size": used_batch},
+        },
+        "76": {
+            "class_type": "KSampler",
+            "inputs": {
+                "seed": used_seed,
+                "steps": int(steps),
+                "cfg": float(cfg),
+                "sampler_name": sampler_name or "er_sde",
+                "scheduler": scheduler or "simple",
+                "denoise": 1.0,
+                "model": ["70", 0],
+                "positive": ["73", 0],
+                "negative": ["74", 0],
+                "latent_image": ["75", 0],
+            },
+        },
+        "77": {
+            "class_type": "VAEDecode",
+            "inputs": {"samples": ["76", 0], "vae": ["72", 0]},
+        },
+        "78": {
+            "class_type": "SaveImage",
+            "inputs": {"filename_prefix": "LocalAI_Anima", "images": ["77", 0]},
+        },
+    }
+
+    model_ref: list[Any] = ["70", 0]
+    clip_ref: list[Any] = ["71", 0]
+    for idx, lora in enumerate(enabled_loras):
+        nid = str(100 + idx)
+        sm = float(lora.get("strength_model", 0.8))
+        sc = float(lora.get("strength_clip", sm))
+        workflow[nid] = {
+            "class_type": "LoraLoader",
+            "inputs": {
+                "model": model_ref,
+                "clip": clip_ref,
+                "lora_name": lora["lora_name"],
+                "strength_model": sm,
+                "strength_clip": sc,
+            },
+        }
+        model_ref = [nid, 0]
+        clip_ref = [nid, 1]
+
+    workflow["73"]["inputs"]["clip"] = clip_ref
+    workflow["74"]["inputs"]["clip"] = clip_ref
+    workflow["76"]["inputs"]["model"] = model_ref
+
+    meta = {
+        "checkpoint_name": unet_name,
+        "width": used_width,
+        "height": used_height,
+        "steps": int(steps),
+        "cfg": float(cfg),
+        "sampler_name": workflow["76"]["inputs"]["sampler_name"],
+        "scheduler": workflow["76"]["inputs"]["scheduler"],
+        "seed": used_seed,
+        "batch_size": used_batch,
+    }
+    return workflow, meta
+
+
+def build_flux_workflow(
+    *,
+    unet_name: str,
+    clip_l_name: str,
+    t5_name: str,
+    vae_name: str,
+    prompt: str,
+    negative_prompt: str,
+    enabled_loras: list[dict[str, Any]],
+    is_schnell: bool = True,
+    width: int = 1024,
+    height: int = 1024,
+    steps: int | None = None,
+    guidance: float | None = None,
+    sampler_name: str = "euler",
+    scheduler: str = "simple",
+    seed: int | None = None,
+    batch_size: int = 1,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build ComfyUI workflow for FLUX.1 Schnell / Dev (supports GGUF and FP8)."""
+    used_width = max(256, (int(width) // 8) * 8)
+    used_height = max(256, (int(height) // 8) * 8)
+    used_seed = int(seed) if seed and int(seed) > 0 else random.randint(1, 2**31 - 1)
+    used_batch = max(1, min(4, int(batch_size)))
+    used_steps = int(steps) if steps is not None else (4 if is_schnell else 20)
+    used_guidance = float(guidance) if guidance is not None else (0.0 if is_schnell else 3.5)
+
+    is_gguf = unet_name.lower().endswith(".gguf")
+    unet_node: dict[str, Any] = (
+        {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": unet_name}}
+        if is_gguf
+        else {"class_type": "UNETLoader", "inputs": {"unet_name": unet_name, "weight_dtype": "fp8_e4m3fn"}}
+    )
+
+    workflow: dict[str, Any] = {
+        "70": unet_node,
+        "71": {
+            "class_type": "DualCLIPLoader",
+            "inputs": {
+                "clip_name1": clip_l_name,
+                "clip_name2": t5_name,
+                "type": "flux",
+            },
+        },
+        "72": {
+            "class_type": "VAELoader",
+            "inputs": {"vae_name": vae_name},
+        },
+        "73": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"text": prompt, "clip": ["71", 0]},
+        },
+        "74": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"text": negative_prompt or "", "clip": ["71", 0]},
+        },
+        "79": {
+            "class_type": "FluxGuidance",
+            "inputs": {"conditioning": ["73", 0], "guidance": used_guidance},
+        },
+        "75": {
+            "class_type": "EmptyLatentImage",
+            "inputs": {"width": used_width, "height": used_height, "batch_size": used_batch},
+        },
+        "76": {
+            "class_type": "KSampler",
+            "inputs": {
+                "seed": used_seed,
+                "steps": used_steps,
+                "cfg": 1.0,
+                "sampler_name": sampler_name or "euler",
+                "scheduler": scheduler or "simple",
+                "denoise": 1.0,
+                "model": ["70", 0],
+                "positive": ["79", 0],
+                "negative": ["74", 0],
+                "latent_image": ["75", 0],
+            },
+        },
+        "77": {
+            "class_type": "VAEDecode",
+            "inputs": {"samples": ["76", 0], "vae": ["72", 0]},
+        },
+        "78": {
+            "class_type": "SaveImage",
+            "inputs": {"filename_prefix": "LocalAI_FLUX", "images": ["77", 0]},
+        },
+    }
+
+    model_ref: list[Any] = ["70", 0]
+    clip_ref: list[Any] = ["71", 0]
+    for idx, lora in enumerate(enabled_loras):
+        nid = str(100 + idx)
+        sm = float(lora.get("strength_model", 0.8))
+        sc = float(lora.get("strength_clip", sm))
+        workflow[nid] = {
+            "class_type": "LoraLoader",
+            "inputs": {
+                "model": model_ref,
+                "clip": clip_ref,
+                "lora_name": lora["lora_name"],
+                "strength_model": sm,
+                "strength_clip": sc,
+            },
+        }
+        model_ref = [nid, 0]
+        clip_ref = [nid, 1]
+
+    workflow["73"]["inputs"]["clip"] = clip_ref
+    workflow["74"]["inputs"]["clip"] = clip_ref
+    workflow["76"]["inputs"]["model"] = model_ref
+
+    meta = {
+        "checkpoint_name": unet_name,
+        "width": used_width,
+        "height": used_height,
+        "steps": used_steps,
+        "cfg": 1.0,
+        "sampler_name": workflow["76"]["inputs"]["sampler_name"],
+        "scheduler": workflow["76"]["inputs"]["scheduler"],
+        "seed": used_seed,
+        "batch_size": used_batch,
     }
     return workflow, meta

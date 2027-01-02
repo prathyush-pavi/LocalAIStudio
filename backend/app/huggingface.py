@@ -17,7 +17,7 @@ from .storage import IMAGE_EXTENSIONS, upsert_character, utc_now_iso
 
 HF_API_BASE = "https://huggingface.co/api"
 HF_WEB_BASE = "https://huggingface.co"
-MODEL_EXTS = {".safetensors", ".ckpt", ".pt", ".pth"}
+MODEL_EXTS = {".safetensors", ".gguf", ".ckpt", ".pt", ".pth"}
 
 
 def _hf_headers() -> dict[str, str]:
@@ -85,17 +85,54 @@ def parse_hf_dataset_url(url_or_repo: str) -> tuple[str, str]:
 
 def _classify_family_hint(text: str) -> str:
     t = text.lower()
+    if "anima" in t or "qwen_3" in t or "qwen3" in t:
+        return "anima"
     if "illustrious" in t:
         return "illustrious"
     if "pony" in t or "pdxl" in t:
         return "pony"
     if "flux" in t:
+        if "schnell" in t:
+            return "flux_schnell"
+        if "dev" in t:
+            return "flux_dev"
         return "flux"
     if "sdxl" in t or "xl" in t.split("-"):
         return "sdxl"
     if any(tok in t for tok in ("sd15", "sd-1.5", "sd_1.5", "v1-5", "v1_5", "stable-diffusion-v1")):
         return "sd15"
     return "unknown"
+
+
+async def search_hf_models(query: str, limit: int = 12) -> list[dict[str, Any]]:
+    """Search Hugging Face Hub models by keyword."""
+    q = query.strip()
+    if not q:
+        return []
+    params = {"search": q, "sort": "downloads", "direction": "-1", "limit": max(1, min(25, limit))}
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        resp = await client.get(f"{HF_API_BASE}/models", params=params, headers=_hf_headers())
+        resp.raise_for_status()
+        items = resp.json()
+    results: list[dict[str, Any]] = []
+    for item in items if isinstance(items, list) else []:
+        repo_id = str(item.get("id") or "")
+        if not repo_id:
+            continue
+        tags = [str(t).lower() for t in (item.get("tags") or [])]
+        results.append({
+            "source": "huggingface",
+            "repo_id": repo_id,
+            "name": repo_id.split("/")[-1],
+            "author": repo_id.split("/")[0] if "/" in repo_id else "",
+            "downloads": int(item.get("downloads") or 0),
+            "likes": int(item.get("likes") or 0),
+            "gated": bool(item.get("gated")),
+            "private": bool(item.get("private")),
+            "family": _classify_family_hint(f"{repo_id} {' '.join(tags)}"),
+            "url": f"{HF_WEB_BASE}/{repo_id}",
+        })
+    return results
 
 
 def _human_size(size_bytes: int) -> str:

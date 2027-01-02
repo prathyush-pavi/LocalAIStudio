@@ -1,5 +1,6 @@
 import {
   Aperture,
+  Box,
   ChevronLeft,
   ChevronRight,
   CloudDownload,
@@ -80,6 +81,13 @@ export function Sidebar({
     {
       title: "Libraries",
       items: [
+        {
+          id: "model-manager",
+          label: "Model Manager",
+          icon: Box,
+          badge: activeDownloads > 0 ? activeDownloads : undefined,
+          live: activeDownloads > 0,
+        },
         {
           id: "checkpoints",
           label: "Checkpoint Library",

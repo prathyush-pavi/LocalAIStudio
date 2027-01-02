@@ -3,53 +3,57 @@
 Last updated: `2027-01-02`
 Branch: `feature/character-lora-training`
 Remote: `https://github.com/prathyush-pavi/LocalAIStudio.git` (private)
-Latest milestone: **v0.8.0 — Soft Futuristic Glassmorphism UI Redesign & Dark/Light Themes (Browser-Only)**
+Latest milestone: **v0.8.0 — Soft Futuristic Glassmorphism UI + Unified Multi-Architecture Model Manager (Browser-Only)**
 
 ## Current Architecture
 - **Browser-only** React + TypeScript + Vite frontend (`http://127.0.0.1:5173`) — **no Tauri / no Rust**
-- FastAPI backend (`http://127.0.0.1:8000`, version `0.7.0`, **71 unique endpoints**)
-- ComfyUI engine (`http://127.0.0.1:8188`, `--lowvram` mode for RTX 4050 6 GB VRAM)
+- FastAPI backend (`http://127.0.0.1:8000`, version `0.8.0`, **85 unique routes**)
+- ComfyUI `0.49.0` engine (`http://127.0.0.1:8188`, `--lowvram` mode for RTX 4050 6 GB VRAM)
 - Kohya `sd-scripts` LoRA training engine
 - SQLite database (`backend/localai_studio.db`) + local storage (`gallery_images/`, `training_data/`, `secrets.json`)
 
-## Note on Reference Image
-- The reference image mentioned in the redesign prompt was not attached/accessible in the working environment. Per instructions, the redesign was implemented from the detailed visual direction in the prompt (**soft futuristic glassmorphism**, dark blue-grey & charcoal surfaces, translucent panels, blurred atmospheric gradients, pastel violet/cyan/pink/orange accents, narrow collapsible icon rail, spacious three-part Generate workspace, and Pinterest-style masonry Gallery).
+## A. Completed in v0.8.0 — Unified Model Manager & Multi-Architecture Integration
 
-## A. Completed in v0.8.0 (Frontend Redesign)
-- **Theme System (`frontend/index.html`, `frontend/src/preferences.ts`, `frontend/src/style.css`)**:
-  - Full **Dark** and **Light** themes using CSS custom properties (`[data-theme="dark"]` / `[data-theme="light"]`), persisted in `localStorage` (`localai_theme`).
-  - Anti-flash inline script in `index.html` applies the saved theme before React mounts.
-  - Replaced hardcoded dark-only hex colors across components and pages (`MultiLoraPanel.tsx`, `ImageLightbox.tsx`, `ConfirmModal.tsx`, `CharacterSelect.tsx`, `SetupWizard.tsx`, `SettingsPage.tsx`, `DatasetManagerPage.tsx`, `CivitaiImportPage.tsx`, `TrainCharacterPage.tsx`) with theme-aware CSS tokens.
-  - Soft futuristic glassmorphism surfaces (`backdrop-filter: blur(20px)`), atmospheric background orbs, subtle transitions, and `prefers-reduced-motion` support.
-- **Shell & Collapsible Icon Rail (`frontend/src/components/Sidebar.tsx`, `frontend/src/App.tsx`)**:
-  - Narrow vertical icon rail with hover tooltips when collapsed, expandable/collapsible with persisted state (`localai_sidebar_expanded`), organized into **Workspace**, **Libraries**, and **Management** sections, plus responsive mobile drawer.
-  - Clean topbar with page context, quick **Create Image** CTA, active checkpoint & engine status pill, refresh button, and accessible Dark/Light theme switch.
-- **Dashboard (`frontend/src/pages/DashboardPage.tsx`)**:
-  - Creative control centre with welcome hero, **Create Image** / **Image Editor** / **Train Character** actions, recent artwork strip, compact system/GPU/VRAM status, checkpoint & LoRA quick cards (with favourites), character shortcuts, and active/latest training job progress.
-- **Generate Page (`frontend/src/pages/GeneratePage.tsx`, `frontend/src/api.ts`)**:
-  - Spacious three-part studio layout (Left Nav Rail + Left Generation Controls + Centre Artwork Canvas; no permanent right-hand history panel).
-  - Collapsible **Advanced Settings** (Steps, CFG, Batch, Sampler, Scheduler, Seed, High-Res Refine, Workflow).
-  - Large canvas preview with Zoom/Fit toggle, Download, Favourite toggle, Edit, Variation, Full Details viewer, and **current batch thumbnail strip** below the preview (`waitForGeneration` updated to return batch images).
-- **Gallery (`frontend/src/pages/GalleryPage.tsx`)**:
-  - Pinterest-inspired responsive **masonry layout** (`column-count` 4 → 3 → 2 → 1) preserving natural aspect ratios.
-  - Persistent local **Favourites** (`localai_fav_images`) with card heart buttons and a Favourites filter chip alongside search, character/LoRA filter, mode filter, and sort order.
-- **Image Editor (`frontend/src/pages/EditPage.tsx`)**:
-  - Dominant central canvas with interactive **Before/After split slider** and **Side-by-Side** comparison modes, Back to Gallery navigation, and all existing img2img + multi-LoRA editing controls preserved.
-- **Libraries (`frontend/src/pages/ModelsPage.tsx`)**:
-  - Checkpoint & LoRA cards updated with glassmorphic styling, family badges, compatibility indicators, and local Favourite toggles (`localai_fav_checkpoints`, `localai_fav_loras`).
+### Backend (`backend/app/`)
+- **`config.py`**: Added all ComfyUI model component directories (`checkpoints`, `diffusion_models`, `unet`, `loras`, `vae`, `text_encoders`, `clip`, `controlnet`, `clip_vision`, `upscale_models`, `embeddings`) via `get_model_type_dir()` and `get_all_model_dirs()`.
+- **`models_engine.py`**:
+  - Added multi-architecture support for **SD 1.5**, **SDXL** (including Pony & Illustrious), **Anima Base 1.0**, **FLUX.1 Schnell**, and **FLUX.1 Dev**.
+  - Added `read_gguf_header()` and enhanced `inspect_model_file()` to detect both **architecture** and **component type** (`checkpoint`, `diffusion_model`, `lora`, `vae`, `text_encoder`, `controlnet`, `ipadapter`, `upscaler`, `embedding`) from SafeTensors metadata/tensor keys, GGUF headers, and filename hints without loading weights.
+  - Added `ARCHITECTURE_BLUEPRINTS`, `get_architecture_blueprints()`, and `check_architecture_dependencies()` for split-component architectures (Anima: diffusion model + `qwen_3_06b_base.safetensors` + `qwen_image_vae.safetensors`; FLUX.1: GGUF/FP8 UNet + `clip_l` + `t5xxl_fp8` + `ae.safetensors`).
+  - Added `build_anima_workflow()` (`UNETLoader` + `CLIPLoader(qwen_image)` + `VAELoader` + `KSampler`) and `build_flux_workflow()` (`UnetLoaderGGUF`/`UNETLoader` + `DualCLIPLoader(flux)` + `VAELoader` + `FluxGuidance` + `KSampler`).
+- **`model_registry.py`** *(new)*:
+  - Additive SQLite `model_registry` table (preserves all existing tables and user data).
+  - `sync_model_registry()` discovers files across all ComfyUI model directories, marks missing files as `missing` (never falsely `installed`), and protects user-trained LoRAs (`dr_doom_64f7e474.safetensors`, `max_4b924649.safetensors`, and any LoRA linked to `characters`).
+  - Safe removal & uninstallation: `remove_from_library()` (preserves file), `preview_uninstall()` (checks active model, running training, shared dependencies, protected LoRAs, exact files, recoverable bytes), and `uninstall_model()` (enforces approved ComfyUI paths, never deletes character/training/dataset/gallery records).
+  - Storage Manager: `get_storage_report()` and `cleanup_incomplete_downloads()` (`.part` files only).
+- **`civitai.py` & `huggingface.py`**:
+  - Added `search_civitai_models()` and `search_hf_models()` + `.gguf` discovery.
+  - Upgraded `DownloadManager` to support all component types, **Pause** / **Resume** (honestly checking `Accept-Ranges: bytes` / `206 Partial Content`), Cancel, Retry, ETA, streaming chunks, SafeTensors/GGUF header validation, SHA256 verification, and automatic `register_model_record()` on completion.
+- **`main.py`**: Bumped to `0.8.0`, updated `_scan_models("checkpoint")` to include `diffusion_models/` & `unet/`, wired Anima & FLUX workflow dispatch in `/api/generate` with ComfyUI node checks, and added `/api/model-manager/*` + pause/resume endpoints (**85 unique routes**).
+
+### Frontend (`frontend/src/`)
+- **`types.ts` & `api.ts`**: Added typed models and API helpers for Civitai/HF discovery, blueprints, pre-download detection, registry sync/remove/uninstall, storage manager, and pause/resume downloads.
+- **`pages/ModelManagerPage.tsx`** *(new)*: Unified 5-tab glassmorphic Model Manager (**Installed Models**, **Discover Models**, **Downloads**, **Model Dependencies**, **Storage Manager**) with safe uninstall preview modal and blueprint confirmation modal.
+- **`components/Sidebar.tsx` & `App.tsx`**: Added **Model Manager** to the **Libraries** navigation section while preserving all existing pages.
 
 ## B. Verification Results
-| Check | Result | Notes |
+| Check | Result | Evidence |
 | --- | --- | --- |
-| `tsc && vite build` (`frontend/`) | **PASS** | `dist/index.html` + `dist/assets/index-DqEqZxYA.css` + `dist/assets/index-DAzvvGK1.js` built in `3.24s` with 0 errors |
-| Hardcoded dark hex audit | **PASS** | Audited `src/pages/*.tsx` and `src/components/*.tsx`; remaining inline colors converted to CSS variables |
-| Live backend / ComfyUI / browser click-through | **Not Tested** | Ports `8000`, `8188`, `5173` were not running in this environment |
+| Frontend build (`tsc && vite build`) | **PASS** | `dist/assets/index-CWo4ijOh.js`, 0 errors (`3.68s`) |
+| Backend syntax (`py_compile`) | **PASS** | All updated backend modules compiled cleanly |
+| FastAPI route uniqueness | **PASS** | `85` unique routes, `0` duplicates |
+| `/api/health` | **PASS** | `{'status': 'ok', 'service': 'localai-studio', 'version': '0.8.0'}` |
+| Registry sync & user-LoRA protection | **PASS** | Synced `5` models; `dr_doom_64f7e474.safetensors` & `max_4b924649.safetensors` marked `protected: true`; unconfirmed `DELETE` blocked with HTTP `400` |
+| Blueprints, Detection & Storage | **PASS** | All 5 blueprints (`sd15`, `sdxl`, `anima`, `flux_schnell`, `flux_dev`) returned; `anima` & `flux_schnell` detected; storage report `5` models, `36.1 GB` free |
+| Anima & FLUX workflow builders + compatibility | **PASS** | Verified `UNETLoader`/`CLIPLoader(qwen_image)` for Anima, `UnetLoaderGGUF`/`FluxGuidance` for FLUX, and cross-arch incompatibility error |
 
 ## C. Remaining / Not Yet Tested
-- Start the full stack (`Start-LocalAI-Studio.bat`) and visually verify Dark/Light themes, Generate batch output, Gallery masonry, Image Editor before/after slider, and responsive widths in a live browser.
+- **Live ComfyUI generation for Anima Base 1.0 & FLUX.1 Schnell/Dev**: Not executed here because multi-GB model weights (~5–12 GB) were not downloaded without user confirmation and ComfyUI/backend servers were not running.
+- **FLUX GGUF custom node (`ComfyUI-GGUF`)**: `ComfyUI-master/custom_nodes` currently has no `ComfyUI-GGUF` installed; if using `.gguf` FLUX models, install `ComfyUI-GGUF` (or use FP8 `.safetensors` with native `UNETLoader`). The backend explicitly checks `UnetLoaderGGUF` availability before running `.gguf` FLUX workflows.
+- **Interactive browser walkthrough** across Dark/Light themes and all 5 Model Manager tabs.
 - **Note**: `scripts/start-studio.ps1` had a pre-existing unstaged local BOM edit before this task started; it was intentionally left untouched and excluded from the commit.
 
 ## D. Continuation Prompt
 ```text
-Read ANTIGRAVITY_HANDOFF.md in c:\Users\prath\Downloads\LocalAIStudio-starter\LocalAIStudio and inspect git status. The v0.8.0 glassmorphism UI redesign (Dark/Light themes, collapsible icon rail, Generate 3-part studio, Masonry Gallery, Image Editor before/after slider, and theme-tokenized libraries/pages) is built and committed. Next: run Start-LocalAI-Studio.bat to launch the backend, ComfyUI, and Vite dev server, and perform a live browser walkthrough of all pages in both Dark and Light themes.
+Read ANTIGRAVITY_HANDOFF.md in c:\Users\prath\Downloads\LocalAIStudio-starter\LocalAIStudio and inspect git status. v0.8.0 (Soft Futuristic Glassmorphism UI + Unified Multi-Architecture Model Manager) is built, verified with TestClient & Vite build, and committed. Next: run Start-LocalAI-Studio.bat to start FastAPI, ComfyUI, and Vite, then verify Model Manager discovery/downloads/blueprints/storage in the browser and test Anima Base 1.0 or FLUX.1 Schnell once components are downloaded.
 ```

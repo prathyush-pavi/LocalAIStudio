@@ -1,5 +1,6 @@
 import type {
   AppConfig,
+  ArchitectureBlueprint,
   Character,
   CivitaiDownload,
   CivitaiModel,
@@ -12,16 +13,20 @@ import type {
   GenerationPreset,
   HFDatasetInfo,
   HFModelInfo,
+  HFSearchItem,
   LoraOption,
   LoraPreset,
   ModelDetail,
   ModelsInfo,
+  RegistryModel,
   SelectedLora,
   ServiceState,
   SettingsResponse,
   SetupReport,
+  StorageReport,
   StudioSettings,
   TrainingJob,
+  UninstallPreview,
 } from "./types";
 
 export const API_BASE = "http://127.0.0.1:8000";
@@ -204,7 +209,7 @@ export const api = {
   civitaiDownload: (payload: {
     download_url: string;
     filename: string;
-    install_type: "checkpoint" | "lora";
+    install_type: string;
     expected_sha256?: string | null;
     expected_size_bytes?: number;
     model_name: string;
@@ -245,7 +250,7 @@ export const api = {
   directDownload: (payload: {
     url: string;
     filename: string;
-    install_type: "checkpoint" | "lora";
+    install_type: string;
     family?: string;
     model_name?: string;
     overwrite?: boolean;
@@ -324,9 +329,111 @@ export const api = {
     requestJson<{ cancelled: boolean }>(`/api/civitai/downloads/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
     }),
+  pauseDownload: (id: string) =>
+    requestJson<{ paused: boolean }>(`/api/civitai/downloads/${encodeURIComponent(id)}/pause`, {
+      method: "POST",
+    }),
+  resumeDownload: (id: string) =>
+    requestJson<{ resumed: boolean; download: CivitaiDownload }>(
+      `/api/civitai/downloads/${encodeURIComponent(id)}/resume`,
+      { method: "POST" }
+    ),
   civitaiRetryDownload: (id: string) =>
     requestJson<{ started: boolean; download: CivitaiDownload }>(
       `/api/civitai/downloads/${encodeURIComponent(id)}/retry`,
+      { method: "POST" }
+    ),
+
+  // Unified Model Manager
+  discoverCivitai: (q: string, modelType = "", baseModel = "") =>
+    requestJson<{ items: (CivitaiModel & { download_count?: number; rating?: number })[] }>(
+      `/api/model-manager/discover/civitai?q=${encodeURIComponent(q)}&model_type=${encodeURIComponent(
+        modelType
+      )}&base_model=${encodeURIComponent(baseModel)}`
+    ),
+  discoverHuggingFace: (q: string) =>
+    requestJson<{ items: HFSearchItem[] }>(
+      `/api/model-manager/discover/huggingface?q=${encodeURIComponent(q)}`
+    ),
+  modelBlueprints: () =>
+    requestJson<{
+      blueprints: ArchitectureBlueprint[];
+      hardware: SetupReport["hardware"];
+      model_types: { id: string; label: string }[];
+    }>("/api/model-manager/blueprints"),
+  detectModel: (payload: {
+    filename: string;
+    source?: string;
+    model_type?: string;
+    family_hint?: string;
+    size_bytes?: number;
+  }) =>
+    requestJson<{
+      filename: string;
+      detected_family: string;
+      family_label: string;
+      detected_type: string;
+      type_label: string;
+      confidence: string;
+      target_directory: string;
+      size_bytes: number;
+    }>("/api/model-manager/detect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  installBlueprint: (architecture: string) =>
+    requestJson<{
+      started: boolean;
+      architecture?: string;
+      queued_count?: number;
+      message?: string;
+      downloads: CivitaiDownload[];
+    }>("/api/model-manager/install-blueprint", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ architecture }),
+    }),
+  registryModels: (params?: {
+    model_type?: string;
+    architecture?: string;
+    q?: string;
+    include_removed?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.model_type) qs.set("model_type", params.model_type);
+    if (params?.architecture) qs.set("architecture", params.architecture);
+    if (params?.q) qs.set("q", params.q);
+    if (params?.include_removed) qs.set("include_removed", "true");
+    return requestJson<{ models: RegistryModel[]; total: number }>(
+      `/api/model-manager/registry?${qs.toString()}`
+    );
+  },
+  syncRegistry: () =>
+    requestJson<{ synced: boolean; total: number; models: RegistryModel[] }>(
+      "/api/model-manager/registry/sync",
+      { method: "POST" }
+    ),
+  removeFromLibrary: (modelId: string) =>
+    requestJson<{ removed: boolean; id: string; filename: string; file_preserved: boolean }>(
+      `/api/model-manager/registry/${encodeURIComponent(modelId)}/remove`,
+      { method: "POST" }
+    ),
+  previewUninstall: (modelId: string) =>
+    requestJson<UninstallPreview>(
+      `/api/model-manager/registry/${encodeURIComponent(modelId)}/uninstall-preview`
+    ),
+  uninstallModel: (modelId: string, confirmProtected = false, confirmShared = false) =>
+    requestJson<{ uninstalled: boolean; id: string; filename: string; recovered_bytes: number }>(
+      `/api/model-manager/registry/${encodeURIComponent(
+        modelId
+      )}?confirm_protected=${confirmProtected}&confirm_shared=${confirmShared}`,
+      { method: "DELETE" }
+    ),
+  storageReport: () => requestJson<StorageReport>("/api/model-manager/storage"),
+  cleanupIncomplete: () =>
+    requestJson<{ removed_files: string[]; recovered_bytes: number }>(
+      "/api/model-manager/storage/cleanup-incomplete",
       { method: "POST" }
     ),
   civitaiTokenStatus: () => requestJson<{ configured: boolean; hint: string }>("/api/civitai/token-status"),

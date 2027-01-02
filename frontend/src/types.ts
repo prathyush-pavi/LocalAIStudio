@@ -2,6 +2,7 @@ export type PageId =
   | "dashboard"
   | "generate"
   | "edit"
+  | "model-manager"
   | "checkpoints"
   | "loras"
   | "datasets"
@@ -274,14 +275,127 @@ export type CivitaiDownload = {
   expected_sha256: string | null;
   actual_sha256: string | null;
   hash_verified: boolean | null;
-  status: "queued" | "downloading" | "verifying" | "completed" | "failed" | "cancelled" | string;
+  status: "queued" | "downloading" | "verifying" | "paused" | "completed" | "failed" | "cancelled" | string;
+  resumable?: boolean;
   downloaded_bytes: number;
   total_bytes: number;
   progress_percent: number;
   speed_bps: number;
+  eta_seconds?: number | null;
   error: string | null;
   created_at: string;
   finished_at: string | null;
+};
+
+export type RegistryModel = {
+  id: string;
+  display_name: string;
+  filename: string;
+  source: string;
+  source_url: string;
+  architecture: string;
+  architecture_label: string;
+  model_type: string;
+  model_type_label: string;
+  version: string;
+  install_path: string;
+  size_bytes: number;
+  sha256: string | null;
+  status: "installed" | "missing" | "incomplete" | "removed" | string;
+  confidence: string;
+  evidence: string;
+  compatibility: { workflow_supported?: boolean };
+  dependencies: string[];
+  origin: "user_trained" | "downloaded" | "local_discovered" | string;
+  protected: boolean;
+  installed_at: string;
+  updated_at: string;
+};
+
+export type BlueprintComponent = {
+  role: string;
+  label: string;
+  model_type: string;
+  required: boolean;
+  default_filename: string;
+  size_bytes: number;
+  source: string;
+  download_url: string;
+  installed: boolean;
+  installed_path: string | null;
+  installed_filename: string | null;
+};
+
+export type ArchitectureBlueprint = {
+  id: string;
+  name: string;
+  family: string;
+  description: string;
+  vram_estimate_gb: number;
+  ram_estimate_gb: number;
+  low_vram_supported: boolean;
+  quantization_required: boolean;
+  requires_hf_token?: boolean;
+  ready: boolean;
+  missing_bytes: number;
+  components: BlueprintComponent[];
+};
+
+export type UninstallPreview = {
+  id: string;
+  display_name: string;
+  filename: string;
+  model_type: string;
+  architecture: string;
+  protected: boolean;
+  is_active: boolean;
+  shared_dependents: string[];
+  files_to_delete: string[];
+  recoverable_bytes: number;
+  warnings: string[];
+  blocked_reasons: string[];
+  can_uninstall: boolean;
+};
+
+export type StorageReport = {
+  disk_total_bytes: number;
+  disk_free_bytes: number;
+  disk_used_bytes: number;
+  categories: Record<string, number>;
+  total_models: number;
+  large_files: {
+    id: string;
+    filename: string;
+    model_type: string;
+    architecture: string;
+    size_bytes: number;
+    install_path: string;
+  }[];
+  missing_files: RegistryModel[];
+  incomplete_downloads: {
+    filename: string;
+    path: string;
+    model_type: string;
+    size_bytes: number;
+  }[];
+  duplicates: {
+    filename: string;
+    count: number;
+    items: RegistryModel[];
+  }[];
+};
+
+export type HFSearchItem = {
+  source: string;
+  repo_id: string;
+  name: string;
+  author: string;
+  downloads: number;
+  likes: number;
+  gated: boolean;
+  private: boolean;
+  family: string;
+  url: string;
 };
 
 export type StudioSettings = {

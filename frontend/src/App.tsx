@@ -22,6 +22,7 @@ import { DatasetManagerPage } from "./pages/DatasetManagerPage";
 import { EditPage } from "./pages/EditPage";
 import { GalleryPage } from "./pages/GalleryPage";
 import { GeneratePage } from "./pages/GeneratePage";
+import { ModelManagerPage } from "./pages/ModelManagerPage";
 import { ModelsPage } from "./pages/ModelsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TrainCharacterPage } from "./pages/TrainCharacterPage";
@@ -47,6 +48,7 @@ const PAGE_TITLES: Record<PageId, { eyebrow: string; title: string }> = {
   dashboard: { eyebrow: "Studio Overview", title: "Dashboard" },
   generate: { eyebrow: "Creative Workspace", title: "Generate" },
   edit: { eyebrow: "Image-to-Image Studio", title: "Image Editor" },
+  "model-manager": { eyebrow: "Multi-Architecture Hub", title: "Model Manager" },
   checkpoints: { eyebrow: "Base Models", title: "Checkpoint Library" },
   loras: { eyebrow: "Adapters & Styles", title: "LoRA Library" },
   datasets: { eyebrow: "Training Data & Captions", title: "Dataset Manager" },
@@ -465,6 +467,15 @@ export default function App() {
                 onLoraPresetsChanged={refreshLoraPresets}
                 onOpenViewer={setViewerItem}
                 onGoGallery={() => setPage("gallery")}
+                onToast={showToast}
+              />
+            )}
+
+            {page === "model-manager" && (
+              <ModelManagerPage
+                modelsInfo={modelsInfo}
+                onSelectActiveCheckpoint={handleSelectActiveCheckpoint}
+                onRefreshAll={refreshAll}
                 onToast={showToast}
               />
             )}

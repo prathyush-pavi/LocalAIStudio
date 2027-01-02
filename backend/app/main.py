@@ -19,9 +19,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .civitai import download_manager, fetch_civitai_model
+from .civitai import download_manager, fetch_civitai_model, search_civitai_models
 from .comfy import ComfyUIClient
 from .config import (
+    get_all_model_dirs,
     get_app_config,
     get_checkpoints_dir,
     get_civitai_token_status,
@@ -29,6 +30,7 @@ from .config import (
     get_gallery_dir,
     get_hf_token_status,
     get_loras_dir,
+    get_model_type_dir,
     save_app_config,
     set_civitai_token,
     set_hf_token,
@@ -51,15 +53,35 @@ from .huggingface import (
     fetch_hf_dataset_info,
     fetch_hf_model,
     import_hf_dataset_subset,
+    search_hf_models,
+)
+from .model_registry import (
+    cleanup_incomplete_downloads,
+    get_registry_model,
+    get_storage_report,
+    init_model_registry_table,
+    list_registry_models,
+    preview_uninstall,
+    register_model_record,
+    remove_from_library,
+    sync_model_registry,
+    uninstall_model,
 )
 from .models_engine import (
+    ARCHITECTURE_BLUEPRINTS,
     CURATED_CHECKPOINTS,
     FAMILY_LABELS,
     GENERATION_PRESETS,
+    MODEL_TYPE_LABELS,
+    MODEL_TYPES,
     SUPPORTED_FAMILIES,
+    build_anima_workflow,
     build_edit_workflow,
+    build_flux_workflow,
     build_generation_workflow,
+    check_architecture_dependencies,
     check_compatibility,
+    get_architecture_blueprints,
     inspect_model_file,
     read_safetensors_header,
 )
@@ -100,17 +122,19 @@ from .training import training_manager
 async def lifespan(_app: FastAPI):
     init_db()
     init_datasets_table()
+    init_model_registry_table()
     loras_dir = get_loras_dir()
     sync_existing_loras_and_jobs(loras_dir)
     sync_existing_datasets()
-    get_logger().info("LocalAI Studio API started (version 0.7.0)")
+    sync_model_registry()
+    get_logger().info("LocalAI Studio API started (version 0.8.0)")
     yield
     # Safe shutdown: stop only ComfyUI processes we started directly
     if service_manager.get_comfy_status().get("managed"):
         service_manager.stop_comfyui()
 
 
-app = FastAPI(title="LocalAI Studio API", version="0.7.0", lifespan=lifespan)
+app = FastAPI(title="LocalAI Studio API", version="0.8.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -128,7 +152,7 @@ comfy = ComfyUIClient()
 WORKFLOWS_DIR = BACKEND_DIR / "workflows"
 MAX_IMAGE_SIZE = 20 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
-MODEL_EXTENSIONS = {".safetensors", ".ckpt", ".pt", ".pth"}
+MODEL_EXTENSIONS = {".safetensors", ".gguf", ".ckpt", ".pt", ".pth"}
 
 IMAGE_SIGNATURES = {
     ".png": (b"\x89PNG\r\n\x1a\n",),
@@ -224,7 +248,7 @@ class CivitaiFetchRequest(BaseModel):
 class CivitaiDownloadRequest(BaseModel):
     download_url: str = Field(min_length=1, max_length=2000)
     filename: str = Field(min_length=1, max_length=255)
-    install_type: str = Field(pattern="^(checkpoint|lora)$")
+    install_type: str = Field(min_length=1, max_length=40)
     expected_sha256: str | None = None
     expected_size_bytes: int = 0
     model_name: str = ""
@@ -255,10 +279,27 @@ class HFDatasetImportRequest(BaseModel):
 class DirectDownloadRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     filename: str = Field(min_length=1, max_length=255)
-    install_type: str = Field(pattern="^(checkpoint|lora)$")
+    install_type: str = Field(min_length=1, max_length=40)
     family: str = "unknown"
     model_name: str = ""
     overwrite: bool = False
+
+
+class BlueprintInstallRequest(BaseModel):
+    architecture: str = Field(min_length=1, max_length=40)
+
+
+class DetectModelRequest(BaseModel):
+    filename: str = Field(default="", max_length=255)
+    source: str = Field(default="url", max_length=40)
+    model_type: str = Field(default="checkpoint", max_length=40)
+    family_hint: str = Field(default="unknown", max_length=40)
+    size_bytes: int = 0
+
+
+class UninstallModelRequest(BaseModel):
+    confirm_protected: bool = False
+    confirm_shared: bool = False
 
 
 class DatasetCaptionUpdateRequest(BaseModel):
@@ -315,28 +356,38 @@ def _validate_safe_model_filename(name: str, allowed_exts: set[str] = MODEL_EXTE
 
 
 def _scan_models(model_type: str) -> list[dict[str, Any]]:
-    directory = get_checkpoints_dir() if model_type == "checkpoint" else get_loras_dir()
+    model_dirs = get_all_model_dirs()
+    scan_dirs = (
+        [model_dirs["checkpoint"], model_dirs["diffusion_model"], model_dirs["unet"]]
+        if model_type == "checkpoint"
+        else [get_loras_dir()]
+    )
     overrides = get_model_overrides()
     chars_by_lora = (
-        {c["lora_name"]: c for c in db_list_characters(directory) if c.get("lora_name")}
+        {c["lora_name"]: c for c in db_list_characters(get_loras_dir()) if c.get("lora_name")}
         if model_type == "lora"
         else {}
     )
     items: list[dict[str, Any]] = []
-    if not directory.is_dir():
-        return items
-    for p in sorted(directory.iterdir(), key=lambda x: x.name.lower()):
-        if not p.is_file() or p.suffix.lower() not in MODEL_EXTENSIONS:
+    seen_names: set[str] = set()
+    for directory in scan_dirs:
+        if not directory.is_dir():
             continue
-        manual = overrides.get(f"{model_type}:{p.name}")
-        info = inspect_model_file(p, model_type, manual_family=manual)
-        if model_type == "lora":
-            ch = chars_by_lora.get(p.name)
-            info["character_id"] = ch["id"] if ch else None
-            info["character_name"] = ch["name"] if ch else None
-            info["trigger_word"] = ch["trigger_word"] if ch else ""
-            info["thumbnail_url"] = ch["thumbnail_url"] if ch else None
-        items.append(info)
+        for p in sorted(directory.iterdir(), key=lambda x: x.name.lower()):
+            if not p.is_file() or p.suffix.lower() not in MODEL_EXTENSIONS:
+                continue
+            if p.name in seen_names:
+                continue
+            seen_names.add(p.name)
+            manual = overrides.get(f"{model_type}:{p.name}")
+            info = inspect_model_file(p, model_type, manual_family=manual)
+            if model_type == "lora":
+                ch = chars_by_lora.get(p.name)
+                info["character_id"] = ch["id"] if ch else None
+                info["character_name"] = ch["name"] if ch else None
+                info["trigger_word"] = ch["trigger_word"] if ch else ""
+                info["thumbnail_url"] = ch["thumbnail_url"] if ch else None
+            items.append(info)
     return items
 
 
@@ -464,7 +515,7 @@ async def health():
     return {
         "status": "ok",
         "service": "localai-studio",
-        "version": "0.7.0",
+        "version": "0.8.0",
     }
 
 
@@ -675,25 +726,102 @@ async def generate(request: GenerateRequest):
                 detail=" ".join(compat["errors"]),
             )
 
-        workflow, meta = build_generation_workflow(
-            workflow_base,
-            checkpoint_name=ckpt_info["filename"],
-            prompt=request.prompt,
-            negative_prompt=request.negative_prompt,
-            enabled_loras=enabled_loras,
-            width=request.width,
-            height=request.height,
-            steps=request.steps,
-            cfg=request.cfg,
-            sampler_name=request.sampler_name,
-            scheduler=request.scheduler,
-            seed=request.seed,
-            batch_size=request.batch_size,
-            highres_refine=request.highres_refine,
-            refine_scale=request.refine_scale,
-            refine_denoise=request.refine_denoise,
-            refine_steps=request.refine_steps,
-        )
+        ckpt_family = ckpt_info.get("family", "sd15")
+        if ckpt_family == "anima":
+            model_dirs = get_all_model_dirs()
+            try:
+                available_nodes = set((await comfy.object_info()).keys())
+            except Exception:
+                available_nodes = None
+            deps = check_architecture_dependencies("anima", model_dirs, available_nodes)
+            if not deps["ready"]:
+                missing_names = [c["default_filename"] for c in deps["missing_components"]]
+                missing_nodes = deps["missing_nodes"]
+                parts = []
+                if missing_names:
+                    parts.append(f"Missing Anima components: {', '.join(missing_names)}.")
+                if missing_nodes:
+                    parts.append(f"Missing ComfyUI nodes: {', '.join(missing_nodes)}.")
+                raise HTTPException(status_code=400, detail=" ".join(parts))
+
+            resolved = deps["resolved"]
+            workflow, meta = build_anima_workflow(
+                unet_name=ckpt_info["filename"],
+                clip_name=resolved["text_encoder"],
+                vae_name=resolved["vae"],
+                prompt=request.prompt,
+                negative_prompt=request.negative_prompt,
+                enabled_loras=enabled_loras,
+                width=request.width or 1024,
+                height=request.height or 1024,
+                steps=request.steps or 30,
+                cfg=request.cfg if request.cfg is not None else 4.5,
+                sampler_name=request.sampler_name or "er_sde",
+                scheduler=request.scheduler or "simple",
+                seed=request.seed,
+                batch_size=request.batch_size,
+            )
+        elif ckpt_family in ("flux", "flux_schnell", "flux_dev"):
+            model_dirs = get_all_model_dirs()
+            arch_key = "flux_schnell" if ckpt_family == "flux_schnell" else "flux_dev"
+            try:
+                available_nodes = set((await comfy.object_info()).keys())
+            except Exception:
+                available_nodes = None
+            deps = check_architecture_dependencies(arch_key, model_dirs, available_nodes)
+            is_gguf = ckpt_info["filename"].lower().endswith(".gguf")
+            if is_gguf and available_nodes is not None and "UnetLoaderGGUF" not in available_nodes:
+                deps["missing_nodes"].append("UnetLoaderGGUF (install ComfyUI-GGUF)")
+                deps["ready"] = False
+            if not deps["ready"]:
+                missing_names = [c["default_filename"] for c in deps["missing_components"]]
+                missing_nodes = deps["missing_nodes"]
+                parts = []
+                if missing_names:
+                    parts.append(f"Missing FLUX components: {', '.join(missing_names)}.")
+                if missing_nodes:
+                    parts.append(f"Missing ComfyUI nodes: {', '.join(missing_nodes)}.")
+                raise HTTPException(status_code=400, detail=" ".join(parts))
+
+            resolved = deps["resolved"]
+            workflow, meta = build_flux_workflow(
+                unet_name=ckpt_info["filename"],
+                clip_l_name=resolved["text_encoder_1"],
+                t5_name=resolved["text_encoder_2"],
+                vae_name=resolved["vae"],
+                prompt=request.prompt,
+                negative_prompt=request.negative_prompt,
+                enabled_loras=enabled_loras,
+                is_schnell=(ckpt_family == "flux_schnell"),
+                width=request.width or 1024,
+                height=request.height or 1024,
+                steps=request.steps,
+                guidance=None,
+                sampler_name=request.sampler_name or "euler",
+                scheduler=request.scheduler or "simple",
+                seed=request.seed,
+                batch_size=request.batch_size,
+            )
+        else:
+            workflow, meta = build_generation_workflow(
+                workflow_base,
+                checkpoint_name=ckpt_info["filename"],
+                prompt=request.prompt,
+                negative_prompt=request.negative_prompt,
+                enabled_loras=enabled_loras,
+                width=request.width,
+                height=request.height,
+                steps=request.steps,
+                cfg=request.cfg,
+                sampler_name=request.sampler_name,
+                scheduler=request.scheduler,
+                seed=request.seed,
+                batch_size=request.batch_size,
+                highres_refine=request.highres_refine,
+                refine_scale=request.refine_scale,
+                refine_denoise=request.refine_denoise,
+                refine_steps=request.refine_steps,
+            )
 
         result = await comfy.queue_prompt(workflow)
         prompt_id = result.get("prompt_id")
@@ -1366,6 +1494,228 @@ async def civitai_cancel_download(download_id: str):
     if not download_manager.cancel_download(download_id):
         raise HTTPException(status_code=404, detail="Download not found.")
     return {"cancelled": True, "id": download_id}
+
+
+@app.post("/api/civitai/downloads/{download_id}/pause")
+async def civitai_pause_download(download_id: str):
+    if not download_manager.pause_download(download_id):
+        raise HTTPException(status_code=400, detail="Download cannot be paused in its current state.")
+    return {"paused": True, "id": download_id}
+
+
+@app.post("/api/civitai/downloads/{download_id}/resume")
+async def civitai_resume_download(download_id: str):
+    try:
+        dl = download_manager.resume_download(download_id, on_complete=_on_civitai_download_complete)
+        return {"resumed": True, "download": dl}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ---------------------------------------------------------
+# UNIFIED MODEL MANAGER (DISCOVER · REGISTRY · BLUEPRINTS · STORAGE)
+# ---------------------------------------------------------
+
+@app.get("/api/model-manager/discover/civitai")
+async def discover_civitai(
+    q: str = Query(default="", max_length=200),
+    model_type: str = Query(default="", max_length=40),
+    base_model: str = Query(default="", max_length=60),
+    limit: int = Query(default=12, ge=1, le=20),
+):
+    if not q.strip():
+        return {"items": []}
+    try:
+        items = await search_civitai_models(q, model_type=model_type, base_model=base_model, limit=limit)
+        return {"items": items}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Civitai search failed: {exc}")
+
+
+@app.get("/api/model-manager/discover/huggingface")
+async def discover_huggingface(
+    q: str = Query(default="", max_length=200),
+    limit: int = Query(default=12, ge=1, le=25),
+):
+    if not q.strip():
+        return {"items": []}
+    try:
+        items = await search_hf_models(q, limit=limit)
+        return {"items": items}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Hugging Face search failed: {exc}")
+
+
+@app.get("/api/model-manager/blueprints")
+async def list_architecture_blueprints():
+    model_dirs = get_all_model_dirs()
+    blueprints = get_architecture_blueprints(model_dirs)
+    hw = get_hardware_info()
+    return {
+        "blueprints": blueprints,
+        "hardware": hw,
+        "model_types": [
+            {"id": t, "label": MODEL_TYPE_LABELS[t]}
+            for t in MODEL_TYPES
+        ],
+    }
+
+
+@app.post("/api/model-manager/detect")
+async def detect_model_metadata(request: DetectModelRequest):
+    from .models_engine import _classify_from_text
+    fname = request.filename.strip()
+    detected_family = _classify_from_text(f"{fname} {request.family_hint}") or "unknown"
+    inferred_type = request.model_type if request.model_type in MODEL_TYPES else "checkpoint"
+    low = fname.lower()
+    if "vae" in low or low == "ae.safetensors":
+        inferred_type = "vae"
+    elif "qwen" in low or "t5xxl" in low or "clip_l" in low:
+        inferred_type = "text_encoder"
+    elif "lora" in low:
+        inferred_type = "lora"
+    elif "control" in low:
+        inferred_type = "controlnet"
+
+    confidence = "high" if request.family_hint != "unknown" and detected_family == request.family_hint else (
+        "medium" if detected_family != "unknown" else "low"
+    )
+    return {
+        "filename": fname,
+        "detected_family": detected_family,
+        "family_label": FAMILY_LABELS.get(detected_family, detected_family),
+        "detected_type": inferred_type,
+        "type_label": MODEL_TYPE_LABELS.get(inferred_type, inferred_type),
+        "confidence": confidence,
+        "target_directory": str(get_model_type_dir(inferred_type)),
+        "size_bytes": request.size_bytes,
+    }
+
+
+@app.post("/api/model-manager/install-blueprint")
+async def install_architecture_blueprint(request: BlueprintInstallRequest):
+    model_dirs = get_all_model_dirs()
+    blueprints = {b["id"]: b for b in get_architecture_blueprints(model_dirs)}
+    bp = blueprints.get(request.architecture)
+    if not bp:
+        raise HTTPException(status_code=404, detail=f"Unknown architecture blueprint '{request.architecture}'.")
+
+    missing = [c for c in bp["components"] if not c["installed"]]
+    if not missing:
+        return {"started": False, "message": f"All required components for {bp['name']} are already installed.", "downloads": []}
+
+    queued: list[dict[str, Any]] = []
+    for comp in missing:
+        dl = download_manager.start_download(
+            download_url=comp["download_url"],
+            filename=comp["default_filename"],
+            install_type=comp["model_type"],
+            expected_size_bytes=int(comp.get("size_bytes") or 0),
+            model_name=comp["label"],
+            version_name=bp["name"],
+            family=bp["family"],
+            source=comp.get("source") or "huggingface",
+        )
+        queued.append(dl)
+
+    return {
+        "started": True,
+        "architecture": bp["id"],
+        "queued_count": len(queued),
+        "downloads": queued,
+    }
+
+
+@app.get("/api/model-manager/registry")
+async def get_model_registry(
+    model_type: str = Query(default="", max_length=40),
+    architecture: str = Query(default="", max_length=40),
+    q: str = Query(default="", max_length=200),
+    include_removed: bool = Query(default=False),
+):
+    items = list_registry_models(include_removed=include_removed)
+    if model_type:
+        items = [m for m in items if m["model_type"] == model_type]
+    if architecture:
+        items = [m for m in items if m["architecture"] == architecture]
+    if q.strip():
+        needle = q.strip().lower()
+        items = [
+            m for m in items
+            if needle in m["display_name"].lower()
+            or needle in m["filename"].lower()
+            or needle in m["architecture"].lower()
+        ]
+    return {"models": items, "total": len(items)}
+
+
+@app.post("/api/model-manager/registry/sync")
+async def sync_registry_endpoint():
+    items = sync_model_registry()
+    return {"synced": True, "total": len(items), "models": items}
+
+
+@app.post("/api/model-manager/registry/{model_id}/remove")
+async def remove_model_from_library(model_id: str):
+    try:
+        return remove_from_library(model_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/model-manager/registry/{model_id}/uninstall-preview")
+async def preview_model_uninstall(model_id: str):
+    cfg = get_app_config()
+    active_train = any(j.get("status") == "running" for j in training_manager.list_jobs())
+    try:
+        return preview_uninstall(
+            model_id,
+            active_checkpoint=cfg.get("active_checkpoint") or "",
+            active_generation=False,
+            active_training=active_train,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/model-manager/registry/{model_id}")
+async def uninstall_registry_model(
+    model_id: str,
+    confirm_protected: bool = Query(default=False),
+    confirm_shared: bool = Query(default=False),
+):
+    cfg = get_app_config()
+    active_train = any(j.get("status") == "running" for j in training_manager.list_jobs())
+    try:
+        result = uninstall_model(
+            model_id,
+            confirm_protected=confirm_protected,
+            confirm_shared=confirm_shared,
+            active_checkpoint=cfg.get("active_checkpoint") or "",
+            active_generation=False,
+            active_training=active_train,
+        )
+        if cfg.get("active_checkpoint") == result["filename"]:
+            save_app_config({"active_checkpoint": ""})
+        return result
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/model-manager/storage")
+async def model_manager_storage():
+    return get_storage_report()
+
+
+@app.post("/api/model-manager/storage/cleanup-incomplete")
+async def model_manager_cleanup_incomplete():
+    return cleanup_incomplete_downloads()
 
 
 @app.post("/api/civitai/downloads/{download_id}/retry")

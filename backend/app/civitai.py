@@ -12,8 +12,9 @@ from typing import Any
 
 import httpx
 
-from .config import get_checkpoints_dir, get_civitai_token, get_hf_token, get_loras_dir
-from .models_engine import read_safetensors_header
+from .config import get_civitai_token, get_hf_token, get_model_type_dir
+from .model_registry import register_model_record
+from .models_engine import MODEL_TYPES, read_gguf_header, read_safetensors_header
 
 
 CIVITAI_API_BASE = "https://civitai.com/api/v1"
@@ -53,11 +54,17 @@ def _auth_headers() -> dict[str, str]:
 
 def _normalize_family(base_model: str | None) -> str:
     bm = (base_model or "").lower()
+    if "anima" in bm:
+        return "anima"
     if "illustrious" in bm:
         return "illustrious"
     if "pony" in bm:
         return "pony"
     if "flux" in bm:
+        if "schnell" in bm:
+            return "flux_schnell"
+        if "dev" in bm:
+            return "flux_dev"
         return "flux"
     if "sdxl" in bm:
         return "sdxl"
@@ -111,16 +118,44 @@ def _normalize_model_payload(model_data: dict[str, Any], target_version_id: int 
             "is_target": target_version_id is not None and ver.get("id") == target_version_id,
         })
 
+    stats = model_data.get("stats") or {}
     return {
         "id": model_data.get("id"),
         "name": model_data.get("name") or "Civitai Model",
         "type": raw_type,
         "install_type": install_type,
-        "supported_type": install_type in {"checkpoint", "lora"},
+        "supported_type": install_type in MODEL_TYPES,
         "creator": (model_data.get("creator") or {}).get("username"),
         "nsfw": bool(model_data.get("nsfw")),
+        "download_count": int(stats.get("downloadCount") or 0),
+        "rating": float(stats.get("rating") or 0.0),
         "versions": versions,
     }
+
+
+async def search_civitai_models(
+    query: str,
+    *,
+    model_type: str = "",
+    base_model: str = "",
+    limit: int = 12,
+) -> list[dict[str, Any]]:
+    """Search Civitai models via official v1 REST API."""
+    params: dict[str, Any] = {
+        "query": query.strip(),
+        "limit": max(1, min(20, limit)),
+        "nsfw": "false",
+    }
+    if model_type:
+        params["types"] = model_type
+    if base_model:
+        params["baseModels"] = base_model
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+        resp = await client.get(f"{CIVITAI_API_BASE}/models", params=params, headers=_auth_headers())
+        resp.raise_for_status()
+        payload = resp.json()
+    items = payload.get("items") or []
+    return [_normalize_model_payload(item) for item in items]
 
 
 async def fetch_civitai_model(url_or_id: str) -> dict[str, Any]:
@@ -168,6 +203,7 @@ class DownloadManager:
         self._lock = threading.Lock()
         self._downloads: dict[str, dict[str, Any]] = {}
         self._cancels: dict[str, threading.Event] = {}
+        self._pauses: dict[str, threading.Event] = {}
 
     def list_downloads(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -188,10 +224,49 @@ class DownloadManager:
                 return False
             if ev:
                 ev.set()
-            if item["status"] in ("queued", "downloading", "verifying"):
+            if item["status"] in ("queued", "downloading", "verifying", "paused"):
                 item["status"] = "cancelled"
                 item["error"] = "Cancelled by user."
+                dest = Path(item["destination"])
+                part_path = dest.with_suffix(dest.suffix + ".part")
+                if part_path.exists():
+                    try:
+                        part_path.unlink()
+                    except OSError:
+                        pass
             return True
+
+    def pause_download(self, download_id: str) -> bool:
+        with self._lock:
+            ev = self._pauses.get(download_id)
+            item = self._downloads.get(download_id)
+            if item is None or item["status"] not in ("queued", "downloading"):
+                return False
+            if ev:
+                ev.set()
+            item["status"] = "paused"
+            return True
+
+    def resume_download(self, download_id: str, on_complete=None) -> dict[str, Any]:
+        item = self.get_download(download_id)
+        if item is None:
+            raise FileNotFoundError("Download task not found.")
+        if item["status"] != "paused":
+            raise ValueError("Only paused downloads can be resumed.")
+        cancel_event = threading.Event()
+        pause_event = threading.Event()
+        with self._lock:
+            self._cancels[download_id] = cancel_event
+            self._pauses[download_id] = pause_event
+            self._downloads[download_id]["status"] = "queued"
+            self._downloads[download_id]["error"] = None
+        thread = threading.Thread(
+            target=self._run_download,
+            args=(download_id, cancel_event, pause_event, on_complete, True),
+            daemon=True,
+        )
+        thread.start()
+        return self.get_download(download_id) or item
 
     def start_download(
         self,
@@ -209,14 +284,14 @@ class DownloadManager:
         overwrite: bool = False,
         on_complete=None,
     ) -> dict[str, Any]:
-        if install_type not in ("checkpoint", "lora"):
-            raise ValueError("Only Checkpoint and LoRA downloads are supported.")
+        if install_type not in MODEL_TYPES and install_type != "unet":
+            raise ValueError(f"Unsupported model type '{install_type}'.")
 
         safe_name = _safe_filename(filename)
-        if not safe_name.lower().endswith((".safetensors", ".ckpt", ".pt", ".pth")):
-            raise ValueError("Unsupported model file format. SafeTensors (.safetensors) is strongly preferred.")
+        if not safe_name.lower().endswith((".safetensors", ".gguf", ".ckpt", ".pt", ".pth", ".bin")):
+            raise ValueError("Unsupported model file format. SafeTensors (.safetensors) or GGUF (.gguf) is preferred.")
 
-        target_dir = get_checkpoints_dir() if install_type == "checkpoint" else get_loras_dir()
+        target_dir = get_model_type_dir(install_type)
         target_dir.mkdir(parents=True, exist_ok=True)
         destination = target_dir / safe_name
 
@@ -226,9 +301,9 @@ class DownloadManager:
                 if (
                     existing["filename"].lower() == safe_name.lower()
                     and existing["install_type"] == install_type
-                    and existing["status"] in ("queued", "downloading", "verifying")
+                    and existing["status"] in ("queued", "downloading", "verifying", "paused")
                 ):
-                    raise ValueError(f"'{safe_name}' is already being downloaded.")
+                    raise ValueError(f"'{safe_name}' is already in the download queue.")
 
         if destination.is_file() and not overwrite:
             raise ValueError(f"'{safe_name}' is already installed in {install_type}s.")
@@ -245,6 +320,7 @@ class DownloadManager:
 
         download_id = uuid.uuid4().hex[:12]
         cancel_event = threading.Event()
+        pause_event = threading.Event()
         record: dict[str, Any] = {
             "id": download_id,
             "source": source,
@@ -260,10 +336,12 @@ class DownloadManager:
             "actual_sha256": None,
             "hash_verified": None,
             "status": "queued",
+            "resumable": False,
             "downloaded_bytes": 0,
             "total_bytes": int(expected_size_bytes or 0),
             "progress_percent": 0.0,
             "speed_bps": 0,
+            "eta_seconds": None,
             "error": None,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "finished_at": None,
@@ -272,10 +350,11 @@ class DownloadManager:
         with self._lock:
             self._downloads[download_id] = record
             self._cancels[download_id] = cancel_event
+            self._pauses[download_id] = pause_event
 
         thread = threading.Thread(
             target=self._run_download,
-            args=(download_id, cancel_event, on_complete),
+            args=(download_id, cancel_event, pause_event, on_complete, False),
             daemon=True,
         )
         thread.start()
@@ -299,7 +378,14 @@ class DownloadManager:
             on_complete=on_complete,
         )
 
-    def _run_download(self, download_id: str, cancel_event: threading.Event, on_complete) -> None:
+    def _run_download(
+        self,
+        download_id: str,
+        cancel_event: threading.Event,
+        pause_event: threading.Event,
+        on_complete,
+        is_resume: bool = False,
+    ) -> None:
         item = self.get_download(download_id)
         if item is None:
             return
@@ -309,7 +395,7 @@ class DownloadManager:
         url = item["download_url"]
         civitai_token = get_civitai_token()
         hf_token = get_hf_token()
-        headers = {"User-Agent": "LocalAIStudio/0.7"}
+        headers = {"User-Agent": "LocalAIStudio/0.8"}
 
         if civitai_token and "token=" not in url and "civitai.com" in url:
             sep = "&" if "?" in url else "?"
@@ -317,12 +403,18 @@ class DownloadManager:
         elif hf_token and "huggingface.co" in url:
             headers["Authorization"] = f"Bearer {hf_token}"
 
+        existing_bytes = part_path.stat().st_size if (is_resume and part_path.is_file()) else 0
+        if existing_bytes > 0 and item.get("resumable"):
+            headers["Range"] = f"bytes={existing_bytes}-"
+        else:
+            existing_bytes = 0
+
         try:
             with self._lock:
                 self._downloads[download_id]["status"] = "downloading"
 
-            sha = hashlib.sha256()
-            downloaded = 0
+            downloaded = existing_bytes
+            session_bytes = 0
             t_start = time.time()
 
             with httpx.stream("GET", url, headers=headers, timeout=60.0, follow_redirects=True) as resp:
@@ -332,41 +424,77 @@ class DownloadManager:
                     raise PermissionError("Access denied. Check your API token and accept any model license.")
                 resp.raise_for_status()
 
-                total = int(resp.headers.get("Content-Length") or 0)
-                if total > 0:
-                    free_now = shutil.disk_usage(str(destination.parent)).free
-                    if free_now < total + (512 * 1024 * 1024):
-                        raise RuntimeError(
-                            f"Insufficient disk space ({free_now / (1024**3):.1f} GB free for a {total / (1024**3):.1f} GB file)."
-                        )
-                    with self._lock:
+                accept_ranges = str(resp.headers.get("Accept-Ranges") or "").lower()
+                is_partial = resp.status_code == 206
+                resumable = is_partial or ("bytes" in accept_ranges)
+
+                if not is_partial and existing_bytes > 0:
+                    # Server ignored Range header; restart cleanly from 0
+                    existing_bytes = 0
+                    downloaded = 0
+
+                content_len = int(resp.headers.get("Content-Length") or 0)
+                total = (existing_bytes + content_len) if is_partial and content_len > 0 else (
+                    content_len if content_len > 0 else int(item.get("total_bytes") or 0)
+                )
+
+                with self._lock:
+                    self._downloads[download_id]["resumable"] = resumable
+                    if total > 0:
                         self._downloads[download_id]["total_bytes"] = total
 
-                with open(part_path, "wb") as out:
+                if total > 0:
+                    free_now = shutil.disk_usage(str(destination.parent)).free
+                    remaining = max(0, total - existing_bytes)
+                    if free_now < remaining + (512 * 1024 * 1024):
+                        raise RuntimeError(
+                            f"Insufficient disk space ({free_now / (1024**3):.1f} GB free for remaining {remaining / (1024**3):.1f} GB)."
+                        )
+
+                mode = "ab" if is_partial and existing_bytes > 0 else "wb"
+                with open(part_path, mode) as out:
                     for chunk in resp.iter_bytes(chunk_size=1024 * 512):
                         if cancel_event.is_set():
                             raise InterruptedError("Cancelled by user.")
+                        if pause_event.is_set():
+                            raise RuntimeError("__PAUSED__")
                         out.write(chunk)
-                        sha.update(chunk)
                         downloaded += len(chunk)
+                        session_bytes += len(chunk)
                         elapsed = max(0.05, time.time() - t_start)
+                        speed = int(session_bytes / elapsed)
                         pct = (downloaded / total * 100.0) if total > 0 else 0.0
+                        eta = int((total - downloaded) / speed) if (total > 0 and speed > 0) else None
                         with self._lock:
                             d = self._downloads[download_id]
                             d["downloaded_bytes"] = downloaded
                             d["progress_percent"] = round(min(pct, 99.9), 1)
-                            d["speed_bps"] = int(downloaded / elapsed)
+                            d["speed_bps"] = speed
+                            d["eta_seconds"] = eta
 
             with self._lock:
                 self._downloads[download_id]["status"] = "verifying"
 
-            # Verify SafeTensors header before installing (catches HTML error/login pages)
+            # Verify SafeTensors or GGUF header before installing
             if destination.suffix.lower() == ".safetensors":
                 _, _, st_err = read_safetensors_header(part_path)
                 if st_err:
                     raise ValueError(f"Downloaded file is not a valid SafeTensors model ({st_err}).")
+            elif destination.suffix.lower() == ".gguf":
+                _, gg_err = read_gguf_header(part_path)
+                if gg_err:
+                    raise ValueError(f"Downloaded file is not a valid GGUF model ({gg_err}).")
 
+            # Compute SHA256 streaming
+            sha = hashlib.sha256()
+            with open(part_path, "rb") as f:
+                while True:
+                    buf = f.read(1024 * 1024)
+                    if not buf:
+                        break
+                    sha.update(buf)
             actual_hash = sha.hexdigest().upper()
+
             expected_hash = item.get("expected_sha256")
             hash_verified: bool | None = None
             if expected_hash:
@@ -380,12 +508,29 @@ class DownloadManager:
                 destination.unlink()
             part_path.replace(destination)
 
+            # Register in SQLite model_registry
+            try:
+                register_model_record(
+                    file_path=destination,
+                    model_type="diffusion_model" if item["install_type"] == "unet" else item["install_type"],
+                    display_name=item.get("model_name") or destination.stem,
+                    source=item.get("source") or "download",
+                    source_url=item.get("download_url") or "",
+                    architecture=item.get("family") or "unknown",
+                    version=item.get("version_name") or "",
+                    sha256=actual_hash,
+                    origin="downloaded",
+                )
+            except Exception:
+                pass
+
             with self._lock:
                 d = self._downloads[download_id]
                 d["status"] = "completed"
                 d["actual_sha256"] = actual_hash
                 d["hash_verified"] = hash_verified
                 d["progress_percent"] = 100.0
+                d["eta_seconds"] = 0
                 d["finished_at"] = datetime.now(timezone.utc).isoformat()
 
             if callable(on_complete):
@@ -407,12 +552,19 @@ class DownloadManager:
                 d["finished_at"] = datetime.now(timezone.utc).isoformat()
 
         except Exception as exc:
+            if str(exc) == "__PAUSED__":
+                with self._lock:
+                    d = self._downloads[download_id]
+                    d["status"] = "paused"
+                    d["speed_bps"] = 0
+                    d["eta_seconds"] = None
+                return
+
             if part_path.exists():
                 try:
                     part_path.unlink()
                 except OSError:
                     pass
-            # Never leak tokens in error messages
             msg = str(exc)
             for secret in (civitai_token, hf_token):
                 if secret:
@@ -421,6 +573,8 @@ class DownloadManager:
                 d = self._downloads[download_id]
                 d["status"] = "failed"
                 d["error"] = msg
+                d["speed_bps"] = 0
+                d["eta_seconds"] = None
                 d["finished_at"] = datetime.now(timezone.utc).isoformat()
 
 

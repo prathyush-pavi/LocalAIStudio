@@ -129,9 +129,16 @@ def get_app_config() -> dict[str, Any]:
         "comfyui_url": saved.get("comfyui_url") or settings.comfyui_url,
         "models_dir": str(models_dir),
         "checkpoints_dir": str(models_dir / "checkpoints"),
+        "diffusion_models_dir": str(models_dir / "diffusion_models"),
+        "unet_dir": str(models_dir / "unet"),
         "loras_dir": str(models_dir / "loras"),
         "vae_dir": str(models_dir / "vae"),
+        "text_encoders_dir": str(models_dir / "text_encoders"),
+        "clip_dir": str(models_dir / "clip"),
+        "controlnet_dir": str(models_dir / "controlnet"),
+        "clip_vision_dir": str(models_dir / "clip_vision"),
         "upscale_models_dir": str(models_dir / "upscale_models"),
+        "embeddings_dir": str(models_dir / "embeddings"),
         "gallery_dir": str(gallery_dir),
         "datasets_dir": str(datasets_dir),
         "outputs_dir": str(saved.get("outputs_dir") or (BACKEND_DIR / "training_outputs")),
@@ -177,6 +184,46 @@ def get_loras_dir() -> Path:
     path = Path(get_app_config()["loras_dir"])
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def get_model_type_dir(model_type: str) -> Path:
+    """Resolve the ComfyUI directory for a given model component type."""
+    cfg = get_app_config()
+    mapping = {
+        "checkpoint": "checkpoints_dir",
+        "diffusion_model": "diffusion_models_dir",
+        "unet": "unet_dir",
+        "lora": "loras_dir",
+        "vae": "vae_dir",
+        "text_encoder": "text_encoders_dir",
+        "clip": "clip_dir",
+        "controlnet": "controlnet_dir",
+        "ipadapter": "clip_vision_dir",
+        "upscaler": "upscale_models_dir",
+        "embedding": "embeddings_dir",
+    }
+    key = mapping.get(model_type, "checkpoints_dir")
+    path = Path(cfg[key])
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_all_model_dirs() -> dict[str, Path]:
+    """Return all approved ComfyUI model directories mapped by model_type."""
+    cfg = get_app_config()
+    return {
+        "checkpoint": Path(cfg["checkpoints_dir"]),
+        "diffusion_model": Path(cfg["diffusion_models_dir"]),
+        "unet": Path(cfg["unet_dir"]),
+        "lora": Path(cfg["loras_dir"]),
+        "vae": Path(cfg["vae_dir"]),
+        "text_encoder": Path(cfg["text_encoders_dir"]),
+        "clip": Path(cfg["clip_dir"]),
+        "controlnet": Path(cfg["controlnet_dir"]),
+        "ipadapter": Path(cfg["clip_vision_dir"]),
+        "upscaler": Path(cfg["upscale_models_dir"]),
+        "embedding": Path(cfg["embeddings_dir"]),
+    }
 
 
 def get_gallery_dir() -> Path:
